@@ -57,6 +57,8 @@ export interface PatrolInput {
   keyTones: number;
   /** 听力时段：她回讲台放录音，不下来巡。 */
   listening: boolean;
+  /** Let the session offer a defense before an otherwise immediate capture. */
+  warnBeforeCapture?: boolean;
 }
 
 export function quietInput(gaze: GazeState = GazeState.Paper): PatrolInput {
@@ -252,6 +254,13 @@ export class InvigilatorPatrol {
 
     this._rage = Math.max(0, this._rage - p.rageFadePerSecond * dt);
 
+    // Stay facing the player during the warning. Looking down stops further
+    // exposure but only a completed defense clears a confirmed sighting.
+    if (input.warnBeforeCapture && this.suspicion >= 1) {
+      this.awaitDefense(dt, events);
+      return;
+    }
+
     // ---- 看 ----
     const eye = this.layout.playerEye;
     const dist = Math.hypot(eye.x - this.x, eye.z - this.z);
@@ -294,7 +303,8 @@ export class InvigilatorPatrol {
     this.suspicion = Math.min(1, this.suspicion);
 
     if (this.suspicion >= 1) {
-      this.catchPlayer(machine, events, results);
+      if (input.warnBeforeCapture) this.awaitDefense(dt, events);
+      else this.catchPlayer(machine, events, results);
       return;
     }
     if (this._state !== PatrolState.Alert && this.suspicion >= p.alertThreshold) this.enterAlert(events);
@@ -455,7 +465,13 @@ export class InvigilatorPatrol {
     this.setState(PatrolState.Investigating);
   }
 
-  private catchPlayer(machine: GazeStateMachine, events: PatrolEvent[], results: TickResult[]): void {
+  private awaitDefense(dt: number, events: PatrolEvent[]): void {
+    if (this._state !== PatrolState.Alert) this.enterAlert(events);
+    this._watching = true;
+    this.faceTarget(this.layout.playerEye, dt);
+  }
+
+  catchPlayer(machine: GazeStateMachine, events: PatrolEvent[], results: TickResult[]): void {
     this.catches++;
     const spot = this.layout.besidePlayer;
     const eye = this.layout.playerEye;

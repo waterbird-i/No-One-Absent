@@ -12,8 +12,30 @@
     <canvas id="game"></canvas>
     <output id="fps" hidden></output>
     <div id="flash"></div>
+    <div id="in-game" hidden>
+      <div id="live-badge" hidden>
+        <span id="live-time"></span><span id="live-marks"></span><i></i><i></i><i></i>
+      </div>
+      <div id="coach" hidden>
+        <div class="coach-head"><span id="practice-label"></span><b id="step-no"></b></div>
+        <div class="ruler"><i></i></div>
+        <div class="coach-line" aria-live="polite"><kbd id="step-key"></kbd><strong id="step-title"></strong></div>
+        <div id="step-copy"></div>
+        <div id="step-tip"></div>
+      </div>
+      <div id="threat" hidden>
+        <div id="threat-face">
+          <span class="eye-sign"><svg viewBox="0 0 48 36" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 18Q24 -7 46 18Q24 43 2 18ZM10 3L14 8M24 0V5M38 3L34 8"/><circle cx="24" cy="18" r="7"/><circle cx="24" cy="18" r="2" fill="currentColor"/></svg></span>
+          <div><strong id="threat-name" role="alert"></strong><div id="threat-act"></div></div>
+          <time id="threat-left"></time>
+        </div>
+        <div id="threat-hold"><kbd>F</kbd><div class="ruler"><i></i></div><span id="threat-meter"></span></div>
+      </div>
+      <div id="guide-keys" hidden></div>
+      <div id="defense-feedback" hidden role="status"></div>
+    </div>
     <main id="gate-bar">
-      <header><span id="school"></span><div class="preferences"><label><span id="quality-label"></span> <select id="graphics"></select></label><span id="candidate"></span></div></header>
+      <header><span id="school"></span><div class="preferences"><label><span id="scare-label"></span> <select id="scares"><option value="normal"></option><option value="gentle"></option></select></label><label><span id="quality-label"></span> <select id="graphics"></select></label><span id="candidate"></span></div></header>
       <section>
         <div id="identity">
           <div id="grade" aria-label="A+">A<svg aria-hidden="true" viewBox="0 0 200 200" fill="none">
@@ -27,6 +49,7 @@
         <p id="story"></p>
         <div id="marks"></div>
         <nav><button id="gate" type="button" disabled>···</button>
+        <button id="alternate" type="button" disabled></button>
         <button id="gate-help" type="button" disabled></button></nav>
       </section>
       <footer><span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17v-5a9 9 0 1 1 18 0v5M3 13h4v8H5q-2 0-2-2zM21 13h-4v8h2q2 0 2-2z"/></svg><span id="headphones"></span></span><span id="warning"></span></footer>

@@ -3,6 +3,7 @@ export * from './choiceBuilder';
 export * from './classroomLayout';
 export * from './csv';
 export * from './deathCurve';
+export * from './defense';
 export * from './examClock';
 export * from './examSession';
 export * from './flipPhone';

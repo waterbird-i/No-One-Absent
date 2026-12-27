@@ -1,4 +1,4 @@
-import { Color3, StandardMaterial, TransformNode, type Mesh, type Scene, type Vector3 } from '@babylonjs/core';
+import { Color3, StandardMaterial, TransformNode, type Mesh, type Scene, type Vector3 } from '../babylon';
 import { DeterministicRng, GazeKind, yawTo, type GazeStateMachine } from '../core';
 import { hex, Kit } from './lowpoly';
 

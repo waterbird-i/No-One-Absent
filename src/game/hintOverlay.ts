@@ -9,21 +9,12 @@ import type { StringTable } from '../core';
  *
  * 文案全部来自 String Table（硬规则 2：源码里一个中文字面量都不留），这里只按顺序点 key。
  */
-const HINT_KEYS = [
-  'ui.hint.goal',
-  'ui.hint.call',
-  'ui.hint.look',
-  'ui.hint.paper',
-  'ui.hint.flip',
-  'ui.hint.answer',
-  'ui.hint.phone',
-  'ui.hint.search',
-  'ui.hint.ask',
-  'ui.hint.keys',
-  'ui.hint.teacher',
-  'ui.hint.gaze',
-  'ui.graphics.hint',
-];
+const sections = {
+  exam: ['hint.goal','hint.paper','hint.flip','hint.answer'],
+  safety: ['manual.defend','hint.call','manual.danger','manual.anomaly'],
+  phone: ['hint.phone','hint.search','hint.ask','hint.keys'],
+  controls: ['hint.look','manual.listening','manual.settings','manual.scare'],
+};
 
 export class HintOverlay {
   private readonly el: HTMLDivElement;
@@ -44,13 +35,25 @@ export class HintOverlay {
     title.textContent = table.get('ui.hint.title');
     panel.appendChild(title);
 
-    const list = document.createElement('ul');
-    for (const key of HINT_KEYS) {
-      const li = document.createElement('li');
-      li.textContent = table.get(key);
-      list.appendChild(li);
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-modal','true');
+    panel.setAttribute('aria-label',title.textContent);
+    const columns = document.createElement('div');
+    columns.className = 'hint-sections';
+    for (const [section,keys] of Object.entries(sections)) {
+      const block = document.createElement('section');
+      const head = document.createElement('h3');
+      head.textContent = table.get('ui.manual.'+section);
+      const list = document.createElement('ul');
+      for (const key of keys) {
+        const li = document.createElement('li');
+        li.textContent = table.get('ui.'+key);
+        list.appendChild(li);
+      }
+      block.append(head,list);
+      columns.appendChild(block);
     }
-    panel.appendChild(list);
+    panel.appendChild(columns);
 
     const close = document.createElement('button');
     close.type = 'button';
@@ -70,6 +73,7 @@ export class HintOverlay {
     if (this.visible) return;
     this.visible = true;
     this.el.classList.add('open');
+    this.el.querySelector('.hint-panel')!.scrollTop=0;
     this.onChange?.(true);
   }
 

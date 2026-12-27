@@ -1,4 +1,4 @@
-import { DynamicTexture, MeshBuilder, StandardMaterial, Color3, Vector3, type Mesh, type Scene } from '@babylonjs/core';
+import { DynamicTexture, MeshBuilder, StandardMaterial, Color3, Vector3, type Mesh, type Scene } from '../babylon';
 import { formatTemplate, type ExamSession, type StringTable } from '../core';
 import {
   BTN_INSET_X, BTN_INSET_Y, BTN_TEX_H, BTN_TEX_W, PAPER_H, PAPER_TEX_H, PAPER_TEX_W, PAPER_W,

@@ -24,7 +24,7 @@ import { join } from 'node:path';
 const CHROME = process.env.CHROME_BIN ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const HEADED = process.env.SMOKE_HEADED === '1';
 const DEV_PORT = 5199;
-const CDP_PORT = 9333;
+const CDP_PORT = Number(process.env.SMOKE_CDP_PORT || 9333);
 // ?debug 是生产构建里打开调试钩子的开关（见 src/main.ts 的 wantsDebug）。
 // SMOKE_URL 给了就用它（线上地址），否则构建本地产物自己起服务。
 const REMOTE = (process.env.SMOKE_URL ?? '').replace(/\/$/, '');
@@ -140,6 +140,8 @@ async function main() {
   const { webSocketDebuggerUrl } = await httpJson('/json/version');
   cdp = await Cdp.connect(webSocketDebuggerUrl);
 
+  // Allow the browser's certificate verifier to initialize before TLS requests in a fresh profile.
+  if (REMOTE.startsWith('https://')) await sleep(6000);
   const { targetId } = await cdp.send('Target.createTarget', { url: URL_ });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   const ev = (method, params) => cdp.send(method, params, sessionId);
@@ -189,6 +191,48 @@ async function main() {
   check('game canvas has a non-zero size', !/^(0|1)x/.test(size), size);
   check('no errors during boot', problems.length === 0, problems.join(' | '));
 
+  if (!process.env.BENCH) {
+    const down = (code) => ev('Input.dispatchKeyEvent',{type:'keyDown', code});
+    const up = (code) => ev('Input.dispatchKeyEvent',{type:'keyUp', code});
+    const tap = async code => { await down(code); await up(code); };
+    const step = name => until('practice: '+name, () => evaluate('window.__aplus.practice?.step==='+JSON.stringify(name)), 6500);
+    await capture('menu');
+    check('first visit explains the practice option', await evaluate('document.getElementById("gate").textContent===window.__aplus.table.get("ui.menu.train")'));
+    await tap('KeyH');
+    await sleep(300); await capture('manual');
+    check('manual opens from the keyboard',await evaluate('document.querySelectorAll("#hint.open h3").length===4'));
+    await tap('Escape');
+    await evaluate('document.getElementById("gate").click(); true');
+    await until('started guided rehearsal',()=>evaluate('!window.__aplus.paused && window.__aplus.practice?.step==="raise"'),5000);
+    await sleep(300); await capture('practice');
+    await evaluate('window.__aplus.look(0,-520); true');
+    await step('lower');
+    await evaluate('window.__aplus.look(0,540); true');
+    await step('answer');
+    await tap('Digit2'); await step('flip');
+    await tap('KeyS'); await step('open');
+    await tap('Space'); await step('search');
+    await sleep(630);
+    const code=await evaluate('window.__aplus.session.phone.codeFor(1)');
+    await tap('Digit1'); await step('code');
+    await tap('Digit'+((Number(code[0])+1)%10));
+    check('typing the wrong code is recoverable',await evaluate('window.__aplus.practice.wrong && !window.__aplus.session.phone.input'));
+    await sleep(160); await capture('practice-phone');
+    for(const d of code) await tap('Digit'+d);
+    await tap('Enter'); await step('close');
+    await tap('Space'); await step('defend');
+    await down('KeyF'); await sleep(430); await up('KeyF');
+    check('releasing early resets the defense',await evaluate('window.__aplus.warning?.progress===0'));
+    await evaluate('for(let i=0;i<90;i++) window.__aplus.update(.1); true');
+    check('rehearsal retries with a frozen exam clock and no marks',await evaluate('window.__aplus.practice.retry && !window.__aplus.session.clock.gameSeconds && !window.__aplus.session.gaze.timesRecorded'));
+    await down('KeyF'); await sleep(780); await capture('drill');
+    await step('submit'); await up('KeyF');
+    await down('Enter');
+    await until('real paper',()=>evaluate('!window.__aplus.practice'),5000);
+    await up('Enter');
+    check('real exam restores phone, answers and time',await evaluate('(()=>{ const g=window.__aplus;return !g.runComplete && !g.paused && g.session.phone.balanceText==="3.20" && g.session.questions.every(q=>q.selected<0) && g.session.clock.gameSeconds<5; })()'));
+    await evaluate('window.__aplus.restartRun(4242); true;');
+  }
   // 无头里 requestPointerLock 不可靠，所以直接解除暂停（指针锁本身是浏览器行为，不是游戏逻辑）。
   await evaluate('document.getElementById("gate-bar").style.display = "none"; window.__aplus.audio.unlock(); window.__aplus.paused = false; true;');
   await until('session running', () => evaluate('window.__aplus.session.phase === "running"'), 15000);
@@ -220,12 +264,10 @@ async function main() {
           step=k;
           if(k===0 && !g.session.rollCall?.active)return;
           if(g.session.rollCall?.active){
-            g.session.breathingHeld=true;
-            if(g.phoneOut)g.togglePhone();
-            g.look(0,640);calls++;
+            g.setDefense(true); calls++;
             return;
           }
-          g.session.breathingHeld=false;
+          g.setDefense(false);
           switch(k%9){
             case 0: if(!g.phoneOut){g.look(0,-420);turns++} break;
             case 1: g.look(300,0);break;
@@ -326,10 +368,17 @@ async function main() {
   if (await evaluate('!!window.__aplus.session.rollCall')) {
     await evaluate('window.__aplus.flip(1); window.__aplus.select(1); true;');
     await until('roll call', () => evaluate('window.__aplus.session.rollCall.active'));
-    await sleep(1400);
+    await sleep(650);
+    await capture('warning');
+    check('visible advance warning before the ghost',await evaluate('!document.getElementById("threat").hidden && window.__aplus.warning?.kind==="call" && !window.__aplus.haunting.ghost.isEnabled()'));
+    await until('warning window has elapsed',()=>evaluate('window.__aplus.session.rollCall.elapsed>3.9'),8000);
     await capture('ghost');
     check('ghost model is visible', await evaluate('window.__aplus.view.camera.getScene().getTransformNodeByName("rollCall").getChildMeshes().some(m => m.isEnabled() && m.getTotalVertices() > 0)'));
+    await evaluate('window.__aplus.togglePhone(); true');
     await ev('Input.dispatchKeyEvent', {type: 'keyDown', key: 'f', code: 'KeyF'});
+    await sleep(550);
+    check('F puts away the phone and interrupts the approach', await evaluate('!window.__aplus.phoneOut && !window.__aplus.haunting.ghost.isEnabled() && window.__aplus.warning.progress>0'));
+    await capture('holding');
     await until('survived roll call', () => evaluate('window.__aplus.session.rollCall.escaped === 1'), 10000);
     await ev('Input.dispatchKeyEvent', {type: 'keyUp', key: 'f', code: 'KeyF'});
     check('held breath avoids mark', await evaluate('window.__aplus.session.gaze.timesRecorded === 0'));
@@ -369,6 +418,37 @@ async function main() {
       await evaluate('window.__aplus.update=window.__aplus.saved; true');
     }
   }
+    const defense = await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(4242);
+      g.session.patrol.suspicion=1;
+      g.togglePhone();
+      for(let i=0;i<30 && !g.warning;i++)g.update(.05);
+      if(g.warning?.kind!=='teacher' || g.inCatch || !g.phoneOut) return false;
+      g.setDefense(true);
+      g.flip(1); g.select(1); g.togglePhone();
+      for(let i=0;i<19;i++)g.update(.1);
+      g.setDefense(false);
+      return !g.warning && !g.inCatch && !g.phoneOut && !g.session.gaze.timesRecorded &&
+        !g.session.patrol.catches && g.paper.current===0 && g.session.questions[0].selected<0;
+    })()`);
+    check('teacher warning permits defense without forced camera or mark',defense);
+    const restrained=await evaluate(`(()=>{
+      const g=window.__aplus, mode=document.getElementById('scares');
+      mode.value='gentle';mode.dispatchEvent(new Event('change'));
+      g.restartRun(4242);
+      g.select(1);g.flip(1);g.select(1);
+      let visible=false;
+      for(let i=0;i<85;i++){
+        g.update(.1);
+        visible ||= g.haunting.ghost.isEnabled();
+      }
+      const pass = g.gentle && !visible && g.session.gaze.timesRecorded===1 &&
+        document.getElementById('flash').style.opacity==='0';
+      mode.value='normal';mode.dispatchEvent(new Event('change'));
+      return pass;
+    })()`);
+    check('gentle mode keeps the penalty without a jump scare',restrained);
   // 实测就是这样：新一轮刚建好还没 tick，phase 还是 not_started，于是 submit() 什么都不做
   // （它只认 running），看着像「交卷坏了」。
   await evaluate('window.__aplus.restartRun(4242); true;');

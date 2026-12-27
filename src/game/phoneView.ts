@@ -1,7 +1,7 @@
 import {
   Color3, DynamicTexture, Mesh, MeshBuilder, PointLight, Quaternion, StandardMaterial, Texture, TransformNode, Vector3,
-  VertexBuffer, type AbstractMesh, type Camera, type Scene,
-} from '@babylonjs/core';
+  CreateBoxVertexData, VertexBuffer, VertexData, type Camera, type Scene,
+} from '../babylon';
 import {
   formatArgs, formatTemplate, PHONE_MENU, PhoneApp, PhoneKey, PhoneNotice, PhoneScreen, type ExamSession, type FlipPhone, type StringTable,
 } from '../core';
@@ -21,7 +21,6 @@ const INK_CSS = 'rgb(' + INK.join(',') + ')';
 const BODY = hex('#e24b5b');
 const BODY_DARK = hex('#b73442');
 const PLATE = hex('#d7dbe0');
-const CAP = hex('#f3f4f6');
 const NAV = hex('#4a4f57');
 const BEZEL = hex('#17181b');
 const SKIN = hex('#f1c9a5');
@@ -55,7 +54,43 @@ GRID.forEach((key, i) => KEYS.push({ key, x: -0.0155 + (i % 3) * 0.0155, y: -0.0
 const LEGENDS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 const LETTERS = ['', 'ABC', 'DEF', 'GHI', 'JKL', 'MNO', 'PQRS', 'TUV', 'WXYZ', '', '+', ''];
 
-interface KeyMesh { def: KeyDef; cap: Mesh; legend: Mesh; down: number }
+interface KeyMesh { def: KeyDef; first: number; end: number; down: number }
+
+const KEY_Z = -0.0072;
+const KEY_DEPTH = 0.002;
+function travel(down: number): number { return 0.0012 * Math.min(1, down * 2); }
+
+/** One atlas and a single vertex buffer for every key. Only pressed caps move. */
+function makeKeypad(scene: Scene, keys: KeyMesh[]) {
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [], uvs: number[] = [];
+  for (const def of KEYS) {
+    const box = CreateBoxVertexData({ width: def.w, height: def.h, depth: KEY_DEPTH });
+    const points = box.positions!;
+    const first = positions.length;
+    for (let i = 0; i < points.length; i += 3) {
+      positions.push(def.x + points[i], def.y + points[i+1], KEY_Z + points[i+2]);
+      normals.push(box.normals![i], box.normals![i+1], box.normals![i+2]);
+      // The front face of each key points toward local -Z, with Y up.
+      const front = box.normals![i+2] < 0;
+      const u = front && points[i] > 0 ? .98 : .02;
+      const v = front && points[i+1] > 0 ? .02 : .98;
+      uvs.push((def.cell % 4 + u) / 4, 1 - (Math.floor(def.cell / 4) + v) / 4);
+    }
+    for (const i of box.indices!) indices.push(first / 3 + i);
+    keys.push({ def, first, end: positions.length, down: 0 });
+  }
+  const mesh = new Mesh('phone.keypad', scene);
+  const data = new VertexData();
+  const rest = Float32Array.from(positions);
+  const moving = rest.slice();
+  data.positions = moving;
+  data.normals = normals;
+  data.indices = indices;
+  data.uvs = uvs;
+  data.applyToMesh(mesh, true);
+  mesh.isPickable = false;
+  return { mesh, rest, moving };
+}
 
 /**
  * 桌肚下面的翻盖机：摸出来的时候盖子翻开，收起来的时候合上。
@@ -69,7 +104,8 @@ export class PhoneView {
   private readonly thumb: Mesh;
   private readonly thumbTip: Mesh;
   private readonly keys: KeyMesh[] = [];
-  private readonly keyByMesh = new Map<AbstractMesh, KeyMesh>();
+  private readonly keypad: ReturnType<typeof makeKeypad>;
+  private underCursor: KeyDef | null = null;
   private readonly hover: Mesh;
   private readonly lcd: DynamicTexture;
   private readonly lcdMat: StandardMaterial;
@@ -131,36 +167,14 @@ export class PhoneView {
 
     // 键：键帽（可点）+ 印字（图集里的一格）。
     const atlas = new DynamicTexture('phone.keys', { width: 256, height: 256 }, scene, true);
-    atlas.hasAlpha = true;
     drawKeyAtlas(atlas);
     const legendMat = new StandardMaterial('phone.keys.mat', scene);
     legendMat.diffuseTexture = atlas;
-    legendMat.useAlphaFromDiffuseTexture = true;
+    this.keypad = makeKeypad(scene, this.keys);
+    this.keypad.mesh.material = legendMat;
+    this.keypad.mesh.parent = this.lower;
     legendMat.emissiveColor = new Color3(0.35, 0.35, 0.35);
     legendMat.specularColor = Color3.Black();
-    for (const def of KEYS) {
-      const nav = def.cell >= 12;
-      const cap = MeshBuilder.CreateBox('phone.key.' + def.key, { width: def.w, height: def.h, depth: 0.002 }, scene);
-      paintAll(cap, nav ? hex('#c9ced6') : CAP);
-      cap.material = vc;
-      cap.parent = this.lower;
-      cap.position.set(def.x, def.y, -0.0072);
-      const legend = MeshBuilder.CreatePlane('phone.legend.' + def.key, { width: def.w * 0.92, height: def.h * 0.92 }, scene);
-      const cx = def.cell % 4;
-      const cy = Math.floor(def.cell / 4);
-      const u0 = cx / 4;
-      const u1 = (cx + 1) / 4;
-      const v0 = 1 - (cy + 1) / 4;
-      const v1 = 1 - cy / 4;
-      legend.setVerticesData(VertexBuffer.UVKind, [u0, v0, u1, v0, u1, v1, u0, v1]);
-      legend.material = legendMat;
-      legend.parent = cap;
-      legend.position.z = -0.00105;
-      legend.isPickable = false;
-      const km: KeyMesh = { def, cap, legend, down: 0 };
-      this.keys.push(km);
-      this.keyByMesh.set(cap, km);
-    }
     this.hover = MeshBuilder.CreateBox('phone.hover', { width: 1, height: 1, depth: 0.0004 }, scene);
     this.hover.material = flatMaterial(scene, 'phone.hover.mat', hex('#ffe08a'), hex('#8a6a20'));
     (this.hover.material as StandardMaterial).alpha = 0.45;
@@ -215,10 +229,21 @@ export class PhoneView {
 
   /** 光标（CSS 像素，相对画布）下面是哪个键。 */
   keyAt(scene: Scene, x: number, y: number): PhoneKey | null {
-    if (this.shown < 0.95) return null;
-    const info = scene.pick(x, y, (m) => m.isEnabled() && this.keyByMesh.has(m));
-    const km = info?.hit && info.pickedMesh ? this.keyByMesh.get(info.pickedMesh) : undefined;
-    return km ? km.def.key : null;
+    if (this.shown < .95 || !this.root.isEnabled()) return null;
+    // Cast directly in the keypad frame, avoiding a full-scene pick and triangle tests.
+    const { origin, direction } = scene.createPickingRay(x, y, this.lower.getWorldMatrix(), scene.activeCamera);
+    if (Math.abs(direction.z) < 1e-6) return null;
+    for (const { def, down } of this.keys) {
+      const distance = (KEY_Z - KEY_DEPTH * .5 + travel(down) - origin.z) / direction.z;
+      if (distance >= 0 &&
+          Math.abs(origin.x + distance * direction.x - def.x) <= def.w * .5 &&
+          Math.abs(origin.y + distance * direction.y - def.y) <= def.h * .5) {
+        this.underCursor = def;
+        return def.key;
+      }
+    }
+    this.underCursor = null;
+    return null;
   }
 
   /** 视觉上的一次按键：键帽凹下去、拇指过去。按的是哪个键就去哪个（Ok 有两个，挑中间那个）。 */
@@ -242,6 +267,7 @@ export class PhoneView {
 
   update(dt: number, session: ExamSession, out: boolean, hoverKey: PhoneKey | null): void {
     this.time += dt;
+    if (!out && this.shown === 0 && this.flash <= 0 && this.buzz <= 0) return;
     this.shown += ((out ? 1 : 0) - this.shown) * (1 - Math.exp(-dt * (out ? 11 : 14)));
     if (!out && this.shown < 0.02) this.shown = 0;
     const opening = out ? Math.max(0, (this.shown - 0.35) / 0.65) : this.shown;
@@ -263,19 +289,28 @@ export class PhoneView {
     this.light.position.z -= .08;
     this.upper.rotation.x = Math.PI - 0.75 + (0.14 - (Math.PI - 0.75)) * this.open;
 
-    for (const km of this.keys) {
-      km.down = Math.max(0, km.down - dt * 8);
-      km.cap.position.z = -0.0072 + 0.0012 * Math.min(1, km.down * 2);
+    const { mesh, rest, moving } = this.keypad;
+    let dirty = false;
+    for (const key of this.keys) {
+      if (key.down === 0) continue;
+      const was = travel(key.down);
+      const pressed = key.down === 1;
+      key.down = Math.max(0, key.down - dt * 8);
+      const dz = travel(key.down);
+      if (!pressed && was === dz) continue;
+      for (let i = key.first + 2; i < key.end; i += 3) moving[i] = rest[i] + dz;
+      dirty = true;
     }
-    const hovered = hoverKey ? this.keys.find((k) => k.def.key === hoverKey && k.cap.isEnabled()) ?? null : null;
+    if (dirty) mesh.updateVerticesData(VertexBuffer.PositionKind, moving);
+    const hovered = this.underCursor && this.underCursor.key === hoverKey ? this.underCursor : null;
     this.hover.setEnabled(hovered !== null);
     if (hovered) {
-      this.hover.position.set(hovered.def.x, hovered.def.y, -0.0085);
-      this.hover.scaling.set(hovered.def.w + 0.002, hovered.def.h + 0.002, 1);
+      this.hover.position.set(hovered.x, hovered.y, -0.0085);
+      this.hover.scaling.set(hovered.w + 0.002, hovered.h + 0.002, 1);
     }
 
     this.aimTime = Math.max(0, this.aimTime - dt);
-    const target = this.aimKey && this.aimTime > 0 ? new Vector3(this.aimKey.def.x, this.aimKey.def.y - 0.002, -0.011) : hovered ? new Vector3(hovered.def.x, hovered.def.y - 0.004, -0.015) : this.thumbRest;
+    const target = this.aimKey && this.aimTime > 0 ? new Vector3(this.aimKey.def.x, this.aimKey.def.y - 0.002, -0.011) : hovered ? new Vector3(hovered.x, hovered.y - 0.004, -0.015) : this.thumbRest;
     this.thumbAim.addInPlace(target.subtract(this.thumbAim).scale(1 - Math.exp(-dt * 22)));
     this.placeThumb();
 
@@ -615,7 +650,10 @@ function pixelate(g: CanvasRenderingContext2D, invert: boolean): void {
 
 function drawKeyAtlas(t: DynamicTexture): void {
   const g = t.getContext() as CanvasRenderingContext2D;
-  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = '#f3f4f6';
+  g.fillRect(0, 0, 256, 192);
+  g.fillStyle = '#c9ced6';
+  g.fillRect(0, 192, 256, 64);
   g.fillStyle = '#26282c';
   g.strokeStyle = '#26282c';
   g.textAlign = 'center';

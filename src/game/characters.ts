@@ -1,7 +1,7 @@
 import {
   Bone, Color3, DynamicTexture, ImportMeshAsync, Matrix, Mesh, MeshBuilder, PointLight, Skeleton,
   StandardMaterial, TransformNode, Vector3, VertexBuffer, type InstancedMesh, type PBRMaterial, type Scene,
-} from '@babylonjs/core';
+} from '../babylon';
 import { wrapAngle } from '../core';
 import { flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
 
@@ -108,6 +108,7 @@ export class TeacherModel {
   private readonly facePoint = new Vector3(0,.175,.105);
   private readonly worldHead = Matrix.Identity();
   private readonly shadow: Mesh;
+  private readonly pelvis = Vector3.Zero();
   private walk = 0;
   private read = 0;
   private bend = 0;
@@ -136,6 +137,8 @@ export class TeacherModel {
       record.attachToBone(this.bones[8],mesh);
       record.position.set(-.067,.005,.045);
       record.isPickable=false;
+      // Keep the short-range face light out of unrelated material shaders.
+      this.light.includedOnlyMeshes = this.root.getChildMeshes();
     });
     this.faceFx = new TransformNode('proctor.mask',scene);
     this.faceFx.parent=this.root;
@@ -188,7 +191,7 @@ export class TeacherModel {
     this.root.position.set(p.x,p.y,p.z);
     this.root.rotation.y=p.bodyYaw;
     const b=this.bones;
-    b[0].setPosition(new Vector3(0,.93-.018*Math.abs(step),-.015));
+    b[0].setPosition(this.pelvis.set(0,.93-.018*Math.abs(step),-.015));
     b[1].setYawPitchRoll(.066*step,lean+.013*Math.sin(this.time*2),.022*step);
     for (let i=0;i<2;i++) {
       const sign=i?1:-1;
@@ -206,7 +209,7 @@ export class TeacherModel {
     this.iris.setEnabled(rage>.4);
     this.light.intensity=rage*(1.7+.16*Math.sin(13*this.time));
     this.skeleton.computeAbsoluteMatrices(true);
-    this.faceFx.setPreTransformMatrix(b[2].getAbsoluteMatrix());
+    if (rage > 0) this.faceFx.setPreTransformMatrix(b[2].getAbsoluteMatrix());
   }
 
   faceWorld(out: Vector3 = new Vector3()) {
@@ -321,6 +324,8 @@ export async function buildClass(scene: Scene, seats: {x:number; z:number}[]): P
     root.scaling.set(.92+.083*Math.sin(i*7),1+.009*Math.cos(i*4.2),1);
     const torso = i ? body.createInstance('uniform.'+i) : body;
     torso.parent = root;
+    root.freezeWorldMatrix();
+    torso.freezeWorldMatrix();
     const face = i ? head.createInstance('face.'+i) : head;
     face.parent = root;
     face.position.copyFrom(neck);

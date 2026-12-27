@@ -1,3 +1,4 @@
+import { DefenseWindow, type ThreatKind } from './defense';
 import { RollCall, type CallEvent } from './rollCall';
 import { AnswerContext } from './answerExpression';
 import { buildChoice, type ExamQuestion } from './choiceBuilder';
@@ -7,7 +8,7 @@ import { BroadcastTamper, ExamClock, type BroadcastCue } from './examClock';
 import type { GameData } from './gameData';
 import { GazeDirector, InvigilatorProfile } from './gazeDirector';
 import { FlipPhone, PhoneEventKind, type PhoneEvent, type PhoneKey } from './flipPhone';
-import { GazeState, GazeStateMachine, TickResult } from './gazeStateMachine';
+import { GazeKind, GazeState, GazeStateMachine, TickResult } from './gazeStateMachine';
 import { InvigilatorPatrol, PatrolEventKind, PatrolProfile, type PatrolEvent } from './invigilatorPatrol';
 import { AllocationMode, ExamRoundGenerator, MixSpec, type RoundPlan } from './roundGenerator';
 import type { RunState, RunTransition } from './runState';
@@ -56,6 +57,8 @@ export class SessionEvents {
   readonly phone: PhoneEvent[] = [];
   readonly patrol: PatrolEvent[] = [];
   call: CallEvent = null;
+  defended: ThreatKind | null = null;
+  failed: ThreatKind | null = null;
   died = false;
   timeUp = false;
   /** 巡考这一帧抓了你现行（她已经闪现到你身边）。 */
@@ -67,6 +70,7 @@ export class SessionEvents {
     this.phone.length = 0;
     this.patrol.length = 0;
     this.call = null;
+    this.defended = this.failed = null;
     this.died = false;
     this.timeUp = false;
     this.caught = false;
@@ -126,10 +130,24 @@ export class ExamSession {
   get phase(): SessionPhase { return this._phase; }
 
   rollCall = new RollCall();
-  breathingHeld = false;
+  private pending: DefenseWindow | null = null;
+  private recovery = 0;
+  private holding = false;
+
+  get warning(): DefenseWindow | null {
+    return this._phase === SessionPhase.Running ? this.pending ?? this.rollCall.warning : null;
+  }
+
+  get breathingHeld(): boolean { return this.holding; }
+  set breathingHeld(value: boolean) {
+    this.holding = value;
+    if (!value) this.warning?.release();
+  }
 
   begin(): void {
     this.rollCall = new RollCall();
+    this.pending = null;
+    this.recovery = 0;
     this.breathingHeld = false;
     const gen = new ExamRoundGenerator(this.data);
     gen.mode = this.config.mode;
@@ -183,14 +201,14 @@ export class ExamSession {
   /** 掏着手机时按一个键。返回 false = 手机没掏出来 / 没电 / 考试不在进行。 */
   pressPhoneKey(key: PhoneKey): boolean {
     if (this._phase !== SessionPhase.Running || this.inputLocked) return false;
-    if (this.gaze.state !== GazeState.Phone || this.phone.dead) return false;
+    if (this.gaze.state !== GazeState.Phone || this.phone.dead || this.breathingHeld) return false;
     this.phone.press(key, this.phoneQueue);
     return true;
   }
 
   /** 作答只能在「卷子」状态（2.1：这是安全区，也是唯一能写字的地方）。 */
   select(questionIndex: number, choiceIndex: number): boolean {
-    if (this._phase !== SessionPhase.Running || this.gaze.state !== GazeState.Paper) return false;
+    if (this._phase !== SessionPhase.Running || this.gaze.state !== GazeState.Paper || this.breathingHeld) return false;
     const q = this.questions[questionIndex];
     if (!q || choiceIndex < 0 || choiceIndex >= q.choices.length) return false;
     q.selected = choiceIndex;
@@ -203,7 +221,8 @@ export class ExamSession {
 
     this.clock.tick(dt, events.broadcasts);
     this.director.listening = this.clock.inListening;
-    if (!this.inputLocked) this.director.tick(dt, this.gaze);
+    this.recovery = Math.max(0, this.recovery - dt);
+    if (!this.inputLocked) this.director.tick(dt, this.gaze, !!this.warning || this.recovery > 0);
 
     const phoneStart = events.phone.length;
     events.phone.push(...this.phoneQueue);
@@ -211,17 +230,13 @@ export class ExamSession {
     this.phone.tick(dt, this.gaze.state === GazeState.Phone, events.phone);
     if (this.patrol) this.tickPatrol(dt, events, phoneStart);
 
-    if (!this.gaze.isDead) {
-      const r = this.gaze.tick(dt);
-      if (r !== TickResult.Idle && r !== TickResult.Safe) events.gaze.push(r);
-    }
-
-    if (!this.gaze.isDead) this.tickListeningRule(dt, events);
-
-    if (this.config.rollCalls && !this.inputLocked && !this.gaze.isDead) {
-      const answered = this.questions.reduce((n, q) => n + Number(q.selected >= 0), 0);
-      events.call = this.rollCall.tick(dt, answered, this.breathingHeld && this.gaze.state === GazeState.Paper);
-      if (events.call === 'marked') events.gaze.push(this.gaze.recordViolation());
+    if (this.config.rollCalls) this.tickNight(dt, events);
+    else {
+      if (!this.gaze.isDead) {
+        const r = this.gaze.tick(dt);
+        if (r !== TickResult.Idle && r !== TickResult.Safe) events.gaze.push(r);
+      }
+      if (!this.gaze.isDead) this.tickListeningRule(dt, events);
     }
 
     if (this.gaze.isDead) {
@@ -232,8 +247,74 @@ export class ExamSession {
     }
     if (this.clock.isOver) {
       events.timeUp = true;
-      this.submit();
+      this._phase = SessionPhase.Submitted;
     }
+  }
+
+  private tickNight(dt: number, events: SessionEvents): void {
+    this.rollCall.elapse(dt);
+    const window = this.warning;
+    const result = this.gaze.tick(window ? Math.min(dt, window.remaining) : dt, true);
+    if (result !== TickResult.Idle && result !== TickResult.Safe) events.gaze.push(result);
+
+    if (window) {
+      const holding = this.breathingHeld && this.gaze.state === GazeState.Paper;
+      if (window.kind === 'call') {
+        events.call = this.rollCall.tick(dt, 0, holding);
+        if (events.call) this.resolveWarning(window.kind, events.call === 'safe', events);
+      } else {
+        const verdict = window.tick(dt, holding);
+        const repelled = window.kind === 'anomaly' && result === TickResult.Repelled;
+        if (verdict || repelled) this.resolveWarning(window.kind, repelled || verdict === 'safe', events);
+      }
+      return;
+    }
+
+    // Start at most one timer. Its first displayed frame always has the full
+    // reaction time, even when a long frame triggered the sighting.
+    if (this.inputLocked || this.recovery > 0) return;
+    if (this.gaze.activeGaze === GazeKind.Anomaly) {
+      this.pending = new DefenseWindow('anomaly');
+    } else if (this.gaze.activeGaze === GazeKind.Teacher) {
+      if (this.gaze.state !== GazeState.Paper) this.pending = new DefenseWindow('glare');
+    } else if (this.patrol && this.patrol.suspicion >= 1) {
+      this.pending = new DefenseWindow('teacher');
+    } else {
+      this.tickListeningRule(dt, events);
+      if (this.pending) return;
+      const answered = this.questions.reduce((n, q) => n + Number(q.selected >= 0), 0);
+      events.call = this.rollCall.tick(0, answered, false);
+    }
+    if (this.warning) this.listeningOffPaper = 0;
+  }
+
+  private resolveWarning(kind: ThreatKind, safe: boolean, events: SessionEvents): void {
+    this.pending = null;
+    this.listeningOffPaper = 0;
+    this.gaze.injectGaze(GazeKind.None);
+    // A successful call already required sustained, uninterrupted calm.
+    // Keep answer-triggered calls responsive; space out all penalties.
+    this.recovery = kind === 'call' && safe ? 0 : 1.25;
+    if (safe) {
+      events.defended = kind;
+      if (this.patrol) this.patrol.suspicion = 0;
+      return;
+    }
+
+    events.failed = kind;
+    // A fatal record already starts the death scene. Never play a capture over it.
+    if (kind === 'teacher' && this.patrol && this.gaze.timesRecorded + 1 < this.gaze.recordsToDeath) {
+      this.patrol.catchPlayer(this.gaze, events.patrol, events.gaze);
+      this.onCaptured(events);
+    } else {
+      events.gaze.push(this.gaze.recordViolation());
+    }
+  }
+
+  private onCaptured(events: SessionEvents): void {
+    events.caught = true;
+    if (this.gaze.state === GazeState.Phone) this.phone.putAway();
+    this.gaze.setState(GazeState.Paper);
   }
 
   private tickPatrol(dt: number, events: SessionEvents, phoneStart: number): void {
@@ -246,19 +327,21 @@ export class ExamSession {
       else if (e.kind === PhoneEventKind.Key && e.audible) keyTones++;
     }
     const patrolStart = events.patrol.length;
+    // Keep walking and animating, but do not build a second threat while
+    // another one owns the defense window or the player is recovering.
+    const quiet = this.config.rollCalls && (!!this.warning || this.recovery > 0 || this.gaze.activeGaze !== GazeKind.None);
     patrol.tick(dt, {
-      gaze: this.gaze.state,
+      warnBeforeCapture: this.config.rollCalls,
+      gaze: quiet ? GazeState.Paper : this.gaze.state,
       lookingAtTeacher: this.lookingAtTeacher,
-      exposure: this.gaze.exposure,
-      ringing,
-      keyTones,
+      exposure: quiet ? 0 : this.gaze.exposure,
+      ringing: !quiet && ringing,
+      keyTones: quiet ? 0 : keyTones,
       listening: this.clock.inListening,
     }, this.gaze, events.patrol, events.gaze);
     for (let i = patrolStart; i < events.patrol.length; i++) {
       if (events.patrol[i].kind !== PatrolEventKind.Caught) continue;
-      events.caught = true;
-      if (this.gaze.state === GazeState.Phone) this.phone.putAway();
-      this.gaze.setState(GazeState.Paper);
+      this.onCaptured(events);
     }
   }
 
@@ -268,11 +351,12 @@ export class ExamSession {
     this.listeningOffPaper += dt;
     if (this.listeningOffPaper < this.config.listeningViolationGrace) return;
     this.listeningRecorded = true;
-    events.gaze.push(this.gaze.recordViolation());
+    if (this.config.rollCalls) this.pending = new DefenseWindow('listening');
+    else events.gaze.push(this.gaze.recordViolation());
   }
 
   submit(): void {
-    if (this._phase === SessionPhase.Running) this._phase = SessionPhase.Submitted;
+    if (this._phase === SessionPhase.Running && !this.warning && !this.breathingHeld) this._phase = SessionPhase.Submitted;
   }
 
   get score(): number {

@@ -1,6 +1,6 @@
 import {
   Color3, Mesh, MeshBuilder, Quaternion, StandardMaterial, TransformNode, Vector3, VertexBuffer, type Scene,
-} from '@babylonjs/core';
+} from '../babylon';
 
 /**
  * 低多边形积木（参考 How to Fish 的造型语言：粗壮、圆钝、大头、纯色块）。

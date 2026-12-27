@@ -92,13 +92,20 @@ export class GazeDirector {
     return this.profile.listeningAnomalyRate > 0 ? this.anomalyIn / this.profile.listeningAnomalyRate : Infinity;
   }
 
-  tick(dt: number, machine: GazeStateMachine): void {
+  tick(dt: number, machine: GazeStateMachine, defer = false): void {
     if (machine.isDead || machine.activeGaze !== GazeKind.None) return;
     if (dt < 0) dt = 0;
 
     if (!this.listening && this.profile.teacherScheduled) this.teacherIn -= dt;
     this.anomalyIn -= this.listening ? dt * this.profile.listeningAnomalyRate : dt;
 
+    // Queue a due gaze while a different defense is pending. Repeated
+    // sightings should not cancel the anomaly schedule for the whole exam.
+    if (defer) {
+      this.teacherIn = Math.max(0, this.teacherIn);
+      this.anomalyIn = Math.max(0, this.anomalyIn);
+      return;
+    }
     if (this.anomalyIn <= 0) {
       machine.injectGaze(GazeKind.Anomaly);
       this.anomalyIn = this.nextAnomalyInterval();

@@ -1,6 +1,6 @@
 import {
   Color3, DynamicTexture, PointLight, ImportMeshAsync, Matrix, Mesh, MeshBuilder, StandardMaterial, Vector3, type Scene
-} from '@babylonjs/core';
+} from '../babylon';
 import { DeterministicRng, type ClassroomLayout } from '../core';
 import { hex } from './lowpoly';
 
@@ -26,6 +26,7 @@ export async function furnish(scene: Scene, layout: ClassroomLayout, cast: (part
     poses.push(pose);
   }
   m.thinInstanceAdd(poses);
+  m.freezeWorldMatrix();
   cast(m);
 }
 
@@ -85,25 +86,11 @@ export function wear(scene:Scene) {
   const panels=[wall(0,2.06,-4.496,8,2.28,Math.PI),wall(0,2.06,4.496,8,2.28,0),
     wall(-3.996,2.06,0,9,2.28,-Math.PI/2),wall(3.996,2.85,0,9,.7,Math.PI/2)];
   for(const z of [-4,-1.3,1.3,4]) panels.push(wall(3.996,1.71,z,.8,1.58,Math.PI/2));
-  Mesh.MergeMeshes(panels,true,true)!.receiveShadows=true;
+  const walls = Mesh.MergeMeshes(panels,true,true)!;
+  walls.receiveShadows=true;
+  walls.freezeWorldMatrix();
+  walls.isPickable=false;
 
-  const tex=new DynamicTexture('floor.ao',{width:1024,height:1024},scene,true);
-  const g=tex.getContext() as CanvasRenderingContext2D;
-  g.clearRect(0,0,1024,1024);
-  for (const z of [-2.2,-1,.2,1.4,2.6]) for (const x of [-2.4,-.8,.8,2.4]){
-    for(const dz of [0,.45]){
-      const px=(x+4)*128, py=(4.5-z-dz)*1024/9;
-      const shade=g.createRadialGradient(px,py,0,px,py,71);
-      shade.addColorStop(0,'#030707e8');shade.addColorStop(1,'#00000000');
-      g.fillStyle=shade;
-      g.fillRect(px-71,py-71,142,142);
-    }
-  }
-  tex.hasAlpha=true;tex.update();
-  const ao=new StandardMaterial('floor.ao',scene);
-  ao.opacityTexture=tex;ao.alpha=.62;ao.disableLighting=true;
-  const ground=MeshBuilder.CreateGround('contact',{width:8,height:9},scene);
-  ground.material=ao;ground.position.y=.002;ground.isPickable=false;
 
   // A soft, off-axis light from the corridor falls across the podium.
   const red = new DynamicTexture('exit.halo',{width:256,height:256},scene,true);
@@ -120,10 +107,50 @@ export function wear(scene:Scene) {
   warning.rotation.y=-Math.PI/2;
   warning.position.set(-3.87,1.55,-3.75);
   warning.material=spill;warning.isPickable=false;
-  const glass=MeshBuilder.CreateBox('redGlass',{width:.02,height:.43,depth:.31},scene);
+  const glass=MeshBuilder.CreatePlane('redGlass',{width:.31,height:.43},scene);
+  glass.rotation.y=-Math.PI/2;
   glass.position.set(-3.891,1.55,-3.75);
   const lamp=new StandardMaterial('backlit',scene);
   lamp.disableLighting=true;
+  lamp.backFaceCulling=false;
+  // Scrolling the source strip moves one silhouette through frosted glass.
+  // The light dims when the class turns, leaving just a face against the bars.
+  const strip = new DynamicTexture('transom', {width: 768, height: 384}, scene, true);
+  const glassArt = strip.getContext() as CanvasRenderingContext2D;
+  const shade = glassArt.createLinearGradient(0,0,0,384);
+  shade.addColorStop(0,'#6e3530');
+  shade.addColorStop(.36,'#fff6cc');
+  shade.addColorStop(1,'#c66750');
+  glassArt.fillStyle=shade;
+  glassArt.fillRect(0,0,768,384);
+  glassArt.fillStyle='#120d17';
+  glassArt.shadowBlur=12;
+  glassArt.shadowColor='#110916';
+  glassArt.beginPath();
+  glassArt.ellipse(372,173,71,104,-.25,0,Math.PI*2);
+  glassArt.ellipse(398,372,167,102,-.09,0,Math.PI*2);
+  glassArt.fill();
+  glassArt.fillRect(355,234,65,100);
+  glassArt.shadowBlur=0;
+  for (let i=0; i<24; i++) {
+    const x=318+i*5;
+    glassArt.fillRect(x,161,5,104+Math.cos(i*4)*16);
+  }
+  glassArt.fillStyle='#ffffff';
+  for(const side of [-1,1]){
+    glassArt.beginPath();
+    glassArt.ellipse(366+side*29,164-side*8,4,3,-.27,0,Math.PI*2);
+    glassArt.fill();
+  }
+  const frost=new DeterministicRng(170);
+  for(let i=0;i<900;i++){
+    glassArt.fillStyle=i%2?'#16040420':'#fff0c709';
+    glassArt.fillRect(frost.next(768),frost.next(384),frost.next(4)+1,frost.next(72));
+  }
+  strip.uScale=1/3;
+  strip.update();
+  lamp.diffuseTexture=strip;
+
   glass.material=lamp;
   glass.isPickable=false;
   const mist=new DynamicTexture('dust',{width:64,height:64},scene,false);
@@ -181,18 +208,21 @@ export function wear(scene:Scene) {
   lectern.diffuse=hex('#c4e9df');
   lectern.specular=hex('#566666');
   lectern.range=3.48;
-  const origin=Vector3.Zero();
+  for (const mesh of [glass,warning,drizzle]) mesh.freezeWorldMatrix();
   let t=0;
-  return (dt:number,level:number)=>{
+  return (dt:number,level:number,dread:number,fast:boolean)=>{
     t+=dt;
     rain.vOffset=(t*.69)%1;
     rain.uOffset=(t*.083)%1;
-    lectern.intensity=level*(1.14+.085*Math.sin(t*4));
-    origin.set(.08*Math.sin(t*.55),.055*Math.cos(t*.81),.11*Math.sin(t*.3));
-    cloud.position.copyFrom(origin);
+    lectern.intensity=level*(1.16+.06*Math.sin(t*2.1)-.34*dread);
+    cloud.position.set(.08*Math.sin(t*.55),.055*Math.cos(t*.81),.11*Math.sin(t*.3));
+    cloud.isVisible=!fast;
+    drizzle.isVisible=!fast;
     m.alpha=.42*level;
-    const redLight=.58+.3*Math.sin(t*1.07)+.12*Math.sin(t*5.4);
-    lamp.emissiveColor.set(redLight,.045,.017);
-    spill.alpha=redLight*.59;
+    const creep = Math.max(0,Math.cos(.39*t+2.02));
+    strip.uOffset=(.323*Math.max(dread,creep*creep*creep*creep));
+    const redLight=.74+.11*Math.sin(t*1.01)+.05*Math.sin(t*4)+.4*dread;
+    lamp.emissiveColor.set(redLight,.205-.104*dread,.114-.07*dread);
+    spill.alpha=redLight*.76;
   };
 }

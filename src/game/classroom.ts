@@ -1,7 +1,7 @@
 import {
   ImportMeshAsync, Color3, DirectionalLight, DynamicTexture, GlowLayer, HemisphericLight, Mesh, MeshBuilder, ShadowGenerator,
-  StandardMaterial, TransformNode, Vector3, type AbstractMesh, Scene,
-} from '@babylonjs/core';
+  StandardMaterial, TransformNode, Vector3, UniversalCamera, type AbstractMesh, Scene,
+} from '../babylon';
 import { furnish, wear } from './interior';
 import type { Quality } from './graphics';
 import { ClassroomLayout, DeterministicRng, wrapAngle, yawTo, type StringTable } from '../core';
@@ -47,6 +47,11 @@ const WIN_TOP = 2.5;
 const FANS: [number, number][] = [[-1.6, -1.0], [1.6, 0.6]];
 const FAN_RPS = 0.7;
 
+class TubeGlow extends GlowLayer {
+  inView = true;
+  override shouldRender(): boolean { return this.inView && super.shouldRender(); }
+}
+
 /**
  * 教室（参考 How to Fish 的低多边形：大色块、圆钝、没有描边，光影靠一盏从窗外斜射进来的太阳）。
  * 黑板在 -Z，窗在 +X（玩家的左手边），门在 -X。所有尺寸来自 core 的 ClassroomLayout ——
@@ -68,7 +73,7 @@ export class Classroom {
     this.alarmTime = 1.45;
   }
 
-  readonly glow: GlowLayer;
+  readonly glow: TubeGlow;
   readonly students: StudentMesh[] = [];
   readonly studentsReady: Promise<void>;
 
@@ -83,8 +88,10 @@ export class Classroom {
   private readonly rulesTex: DynamicTexture;
   private stare = 0;
   private roomTime = 0;
+  private fast = false;
+  private poseAge = 0;
 
-  constructor(scene: Scene, private readonly table: StringTable, readonly layout: ClassroomLayout = new ClassroomLayout()) {
+  constructor(private readonly scene: Scene, private readonly table: StringTable, readonly layout: ClassroomLayout = new ClassroomLayout()) {
     const L = layout;
     const W = L.width;
     const D = L.depth;
@@ -116,7 +123,7 @@ export class Classroom {
     this.shadows.bias = 0.0012;
     this.shadows.normalBias = 0.012;
     this.shadows.setDarkness(0.29);
-    this.glow = new GlowLayer('room.glow', scene, { mainTextureRatio: 0.25, blurKernelSize: 24 });
+    this.glow = new TubeGlow('room.glow', scene, { mainTextureRatio: 0.25, blurKernelSize: 24 });
     this.glow.intensity = 0.72;
 
     // ── 墙、天花、护墙板、门、窗框、窗帘。
@@ -193,6 +200,7 @@ export class Classroom {
       pane.rotation.y = Math.PI / 2;
       pane.material = glassMat;
       pane.isPickable = false;
+      pane.freezeWorldMatrix();
     }
 
     // ── 前墙：黑板、粉笔槽、国旗、广播喇叭、考场规则。
@@ -343,7 +351,7 @@ export class Classroom {
         outside.ball(LEAVES[k % LEAVES.length]!, [1.5 * s, 1.2 * s, 1.5 * s], [tx + Math.cos(a) * 0.5 * s, 1.1 + (k % 2) * 0.55 * s, tz + Math.sin(a) * 0.6 * s], undefined, undefined, 7);
       }
     }
-    outside.merge('room.trees', vc);
+    outside.merge('room.trees', vc).freezeWorldMatrix();
     this.skyTex = new DynamicTexture('tex.sky', { width: 1024, height: 512 }, scene, true);
     drawSky(this.skyTex);
     const skyMat = new StandardMaterial('room.sky', scene);
@@ -360,9 +368,7 @@ export class Classroom {
 
     // ── 地面。
     const floorMat = new StandardMaterial('room.floor', scene);
-    const floorTex = terrazzoTexture(scene);
-    floorTex.uScale = W / 1.2;
-    floorTex.vScale = D / 1.2;
+    const floorTex = terrazzoTexture(scene, L);
     floorMat.diffuseTexture = floorTex;
     floorMat.specularColor = new Color3(0.12, 0.12, 0.11);
     floorMat.specularPower = 40;
@@ -387,6 +393,10 @@ export class Classroom {
     surface.position.copyFrom(this.desk);
     surface.rotation.x = Math.PI / 2;
     surface.rotation.y = Math.PI;
+    for (const m of [floor, shellMesh, deskMesh, sky, surface, board, backBoard, rules, face, tubeMesh]) {
+      m.isPickable = false;
+      m.freezeWorldMatrix();
+    }
     this.alarm = new TransformNode('deskClock', scene);
     this.alarm.position.set(pd.x - 0.225, this.desk.y, pd.z - 0.084);
     this.alarm.rotation.y = 0.47 + Math.PI / 2;
@@ -434,6 +444,7 @@ export class Classroom {
   }
 
   configure(mode: Quality): void {
+    this.fast = mode === 'fast';
     this.glow.isEnabled = mode !== 'fast';
     this.sun.shadowEnabled = mode !== 'fast';
     const map = this.shadows.getShadowMap()!;
@@ -465,19 +476,32 @@ export class Classroom {
     this.minuteHand.rotation.z = -((minutes % 60) / 60) * Math.PI * 2;
     this.hourHand.rotation.z = -(minutes / 720) * Math.PI * 2;
 
+    // The vision frustum cannot include the ceiling when reading a paper or
+    // phone. Avoid the offscreen glow pass and both blur passes in that view.
+    const camera = this.scene.activeCamera;
+    const reading = camera instanceof UniversalCamera && camera.rotation.x > camera.fov * .5 + .16;
     const level = Math.max(0, Math.min(1, f.lights));
+    this.glow.inView = !reading;
     this.roomTime += dt;
-    const dip = Math.max(0, Math.sin(this.roomTime * .51) - .966) * 7;
-    const voltage = 1 - dip * (.5+.5*Math.cos(this.roomTime*52));
-    this.atmosphere(dt,level);
-    this.hemi.intensity = 0.027 + 0.59 * level * voltage;
-    this.sun.intensity = 0.97 * level;
-    this.tubeMat.emissiveColor.set(.76 * level * voltage, .97 * level * voltage, .90 * level * voltage);
-    this.skyTex.level = 0.38 + 0.89 * level;
-
-    // 回头：每个人慢慢地、错开一点时间，把脸转向你（头的转轴在脖子上）。
-    const rate = f.stare > this.stare ? 0.9 : 2.2;
+    const rate = f.stare > this.stare ? .99 : 2.15;
     this.stare += (f.stare - this.stare) * (1 - Math.exp(-dt * rate));
+    const dread = this.stare;
+    const dip = Math.max(0, Math.sin(this.roomTime * .51) - .95) * 2.6;
+    const voltage = 1 - dip * (.5+.5*Math.cos(this.roomTime*3.6));
+    this.atmosphere(dt,level,dread,this.fast);
+    this.hemi.intensity = .047 + .59 * level * voltage;
+    this.hemi.diffuse.set(.52+.33*dread, .76-.41*dread, .79-.42*dread);
+    this.sun.intensity = (this.fast ? .49 : .96) * level;
+    this.tubeMat.emissiveColor.set(.79 * level * voltage, (1-.49*dread)*level*voltage, (.95-.54*dread)*level*voltage);
+    this.skyTex.level = .54 + .78 * level;
+    this.scene.fogColor.set(.055+.145*dread,.148-.085*dread,.18-.115*dread);
+    this.scene.fogDensity = .079+.032*dread;
+
+    // Low-amplitude breathing needs much fewer updates than a deliberate turn.
+    this.poseAge += dt;
+    const turning = Math.abs(f.stare - dread) > .01;
+    if (reading || (!turning && this.poseAge < 1 / (this.fast ? 12 : 24))) return;
+    this.poseAge = 0;
     this.students.forEach((s, i) => {
       const t = Math.max(0, Math.min(1, this.stare * 1.5 - (i % 6) * 0.08));
       const eased = t * t * (3 - 2 * t);

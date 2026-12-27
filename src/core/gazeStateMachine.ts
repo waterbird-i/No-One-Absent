@@ -138,7 +138,9 @@ export class GazeStateMachine {
   }
 
   // ---- 每帧推进 ----
-  tick(dt: number): TickResult {
+  // In the night exam the session owns the warning deadline. Keep gaze tracking,
+  // direct staring and exposure live without applying a second, shorter penalty.
+  tick(dt: number, deferPenalty = false): TickResult {
     if (this._isDead) return TickResult.Died;
     if (dt < 0) dt = 0;
 
@@ -154,8 +156,8 @@ export class GazeStateMachine {
     this.updatePerception(dt);
 
     let result: TickResult = TickResult.Idle;
-    if (this._activeGaze === GazeKind.Teacher) result = this.tickTeacher(dt);
-    else if (this._activeGaze === GazeKind.Anomaly) result = this.tickAnomaly(dt);
+    if (this._activeGaze === GazeKind.Teacher && !deferPenalty) result = this.tickTeacher(dt);
+    else if (this._activeGaze === GazeKind.Anomaly) result = this.tickAnomaly(dt, deferPenalty);
 
     if (!this._isDead && this._activeGaze !== GazeKind.None && this._activeGazeRemaining > 0) {
       this._activeGazeRemaining -= dt;
@@ -201,7 +203,7 @@ export class GazeStateMachine {
     return TickResult.Idle;
   }
 
-  private tickAnomaly(dt: number): TickResult {
+  private tickAnomaly(dt: number, deferPenalty: boolean): TickResult {
     const staring = this._state === GazeState.LookingAround && this._isAimingAtAnomaly;
     if (staring) {
       this._anomalyRepelProgress += dt / Math.max(0.0001, this.anomalyStareSeconds);
@@ -216,7 +218,7 @@ export class GazeStateMachine {
 
     this._anomalyRepelProgress = Math.max(0, this._anomalyRepelProgress - dt * 2);
 
-    if (this._state === GazeState.LookingAround) {
+    if (deferPenalty || this._state === GazeState.LookingAround) {
       // 环视但没朝它看：它在你的盲区里。7.1 第三场专门教「无法用视线回应的身后注视」，
       // 所以这里保持中性、不提前杀死玩家。
       this.avoidSeconds = 0;

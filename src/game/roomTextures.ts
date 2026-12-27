@@ -1,5 +1,5 @@
-import { DynamicTexture, Texture, type Scene } from '@babylonjs/core';
-import { DeterministicRng, type StringTable } from '../core';
+import { DynamicTexture, Texture, type Scene } from '../babylon';
+import { DeterministicRng, type ClassroomLayout, type StringTable } from '../core';
 
 /**
  * 教室里所有「画出来」的东西：水磨石地面、黑板粉笔字、考场规则、黑板报、钟面、窗外。
@@ -51,34 +51,161 @@ export function wornDesk(scene: Scene): DynamicTexture {
     g.lineTo(x + 48, 585);
     g.stroke();
   }
+  // The paper, pen, eraser and bell have fixed desk positions. The bevels
+  // and soft shadows stay sharp without an extra light or shadow map.
+  g.save();
+  g.shadowColor = '#190d0cbe';
+  g.shadowBlur = 19;
+  g.shadowOffsetX = 4;
+  g.shadowOffsetY = 14;
+  g.fillStyle = '#392a21';
+  g.fillRect(304, 41, 592, 840);
+  g.save();
+  g.translate(200, 142);
+  g.rotate(-.40);
+  g.fillRect(-40, -18, 80, 36);
+  g.restore();
+  g.beginPath();
+  g.moveTo(271, 379);
+  g.lineTo(169, 661);
+  g.lineWidth = 13;
+  g.strokeStyle='#310f0c8f';
+  g.stroke();
+  g.restore();
+  g.save();
+  g.translate(1054, 254);
+  g.scale(1,.6);
+  const shadow=g.createRadialGradient(0,0,4,0,0,136);
+  shadow.addColorStop(0,'#130807d8');
+  shadow.addColorStop(.5,'#1707077f');
+  shadow.addColorStop(1,'#17070700');
+  g.fillStyle=shadow;
+  g.fillRect(-136,-136,272,272);
+  g.restore();
+  const light = g.createLinearGradient(0, 0, 1200, 580);
+  light.addColorStop(0, '#18283791');
+  light.addColorStop(.4, '#ddab6c00');
+  light.addColorStop(.72, '#ffe3ae3a');
+  light.addColorStop(.73, '#141c221d');
+  light.addColorStop(.75, '#141c2220');
+  light.addColorStop(.76, '#ffe3ae42');
+  light.addColorStop(1, '#20242872');
+  g.fillStyle = light;
+  g.fillRect(0,0,1200,840);
+  // Rust residue and three fading drag marks on the right-hand edge.
+  for(let j=0;j<3;j++){
+    const x=913+j*19;
+    const ink=g.createLinearGradient(x,458,x+165,745);
+    ink.addColorStop(0,'#530e0d00');
+    ink.addColorStop(.62,'#65150e78');
+    ink.addColorStop(1,'#3f0907c4');
+    g.strokeStyle=ink;
+    for(let k=0;k<15;k++){
+      g.lineWidth=.35+rng.nextFloat()*1.5;
+      g.beginPath();
+      g.moveTo(x+rng.next(17),460+rng.next(150));
+      g.bezierCurveTo(x+42,640,x+36,651,x+172+rng.next(8),710+j*9+rng.next(8));
+      g.stroke();
+    }
+  }
+  for(let k=0;k<80;k++){
+    const x=980+rng.next(196),y=680+rng.next(83);
+    g.fillStyle=k%3?'#50120b5f':'#4d1b15a1';
+    g.beginPath();g.arc(x,y,rng.nextFloat()**4*6+1,0,Math.PI*2);g.fill();
+  }
+  g.fillStyle='#28180d8e';
+  for(let k=0;k<200;k++)g.fillRect(rng.next(1200),836-rng.next(4),rng.next(20),rng.next(8));
   t.update();
   return t;
 }
 
-export function terrazzoTexture(scene: Scene): DynamicTexture {
-  const size = 1024;
-  const t = new DynamicTexture('tex.floor', { width: size, height: size }, scene, true);
+/** Floor atlas in world metres, centered at (0,0). Bake penumbra, the
+ * window-light pattern and door spill into the tiles with no blended overdraw. */
+export function terrazzoTexture(scene: Scene, layout: ClassroomLayout): DynamicTexture {
+  const pixels = 192;
+  const W = layout.width * pixels, H = layout.depth * pixels;
+  const t = new DynamicTexture('tex.floor', { width: W, height: H }, scene, true);
   const g = ctxOf(t);
   const rng = new DeterministicRng(77);
-  g.fillStyle = '#cdc5b6';
-  g.fillRect(0, 0, size, size);
-  const chips = ['#9c948a', '#ebe5da', '#7d766e', '#b7ad9c', '#dcd2c2', '#6f8a86', '#a7806a'];
-  for (let i = 0; i < 6500; i++) {
-    g.fillStyle = chips[rng.next(chips.length)]!;
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = Math.round(1.2 * pixels);
+  const b = tile.getContext('2d')!;
+  b.fillStyle = '#a9a596';
+  b.fillRect(0, 0, tile.width, tile.height);
+  const chips = ['#847f72', '#d0cabc', '#6a645e', '#b7ad9c', '#bab6ac', '#6f8a86'];
+  for (let i = 0; i < 3000; i++) {
+    b.fillStyle = chips[rng.next(chips.length)]!;
+    b.fillRect(rng.next(tile.width), rng.next(tile.height), 0.5 + rng.nextFloat() * 1.1, 0.7);
+  }
+  for (const p of [0, tile.width / 2]) {
+    b.fillStyle = '#4d514ae6';
+    b.fillRect(p, 0, 1, tile.height);
+    b.fillRect(0, p, tile.width, 1);
+    b.fillStyle = '#e5ddd399';
+    b.fillRect(p + 1, 0, 1, tile.height);
+    b.fillRect(0, p + 1, tile.width, 1);
+  }
+  g.fillStyle = g.createPattern(tile, 'repeat')!;
+  g.fillRect(0, 0, W, H);
+  g.save();
+  g.setTransform(pixels, 0, 0, -pixels, W / 2, H / 2);
+  const halo = (x:number, z:number, width:number, depth:number, color:string) => {
+    g.save();
+    g.translate(x,z);
+    g.scale(width,depth);
+    const gradient = g.createRadialGradient(0,0,.06,0,0,1);
+    gradient.addColorStop(0,color);
+    gradient.addColorStop(1,color.slice(0,7)+'00');
+    g.fillStyle=gradient;
+    g.fillRect(-1,-1,2,2);
+    g.restore();
+  };
+  // Cold moonlight through the mullions. Use the light's horizontal slope.
+  g.save();
+  g.transform(1,-.54,0,1,0,2.16);
+  for(const z of [-2.6,0,2.6]){
+    const light = g.createLinearGradient(1.3,0,3.45,0);
+    light.addColorStop(0,'#a6e1ed00');
+    light.addColorStop(.26,'#b4f2fa88');
+    light.addColorStop(.86,'#d3faffaf');
+    light.addColorStop(1,'#b4f2fa00');
+    g.fillStyle=light;
+    for(let j=0;j<4;j++) for(let k=0;k<4;k++) {
+      g.fillRect(1.35+j*.52,z-.88+k*.45,.48,.414);
+    }
+  }
+  g.restore();
+  for (const x of [-4,4]) halo(x,0,.99,9,'#01171bda');
+  for (const z of [-4.5,4.5]) halo(0,z,8,.95,'#021417e6');
+  halo(-3.8,-3.7,2.5,.82,'#e35132f2');
+  halo(-3.8,-3.7,1.45,.28,'#ffbb82cf');
+  for (const z of layout.rows) for (const x of layout.cols) {
+    halo(x,z+.18,.79,.97,'#080c109d');
+    halo(x,z+.04,.52,.45,'#080c1068');
+    halo(x,z+.45,.44,.46,'#090e1078');
+    for (const side of [-1,1]) for(const end of [-1,1]) {
+      halo(x+side*.272,z+end*.179,.085,.105,'#0a0c11ca');
+      halo(x+side*.18,z+.45+end*.164,.07,.085,'#0a0c11c0');
+    }
+  }
+  // Boot prints emerge from the aisle and end by the empty chair.
+  for (let i=0;i<11;i++) {
+    const side = i % 2 ? 1 : -1;
+    g.save();
+    g.translate(.10*side, 3.4-.4*i);
+    g.rotate(.11*side+rng.nextFloat()*.1);
+    g.fillStyle = 'rgba(63,24,18,'+(.31+.027*i)+')';
     g.beginPath();
-    g.arc(rng.nextFloat() * size, rng.nextFloat() * size, 0.8 + rng.nextFloat() * 3, 0, Math.PI * 2);
+    g.ellipse(0,-.05,.047,.064,0,0,Math.PI*2);
+    g.ellipse(0,.064,.038,.031,0,0,Math.PI*2);
     g.fill();
+    for(let j=0;j<6;j++)g.fillRect(-.041,-.089+.016*j,.082,.007);
+    g.restore();
   }
-  // 两块 60 cm 的地砖一张图；缝要深一点，低多边形的画面靠这种线条立住。
-  g.fillStyle = 'rgba(96, 88, 78, 0.6)';
-  for (const p of [0, size / 2]) {
-    g.fillRect(p - 2, 0, 4, size);
-    g.fillRect(0, p - 2, size, 4);
-  }
+  g.restore();
   t.update();
-  t.wrapU = Texture.WRAP_ADDRESSMODE;
-  t.wrapV = Texture.WRAP_ADDRESSMODE;
-  t.anisotropicFilteringLevel = 8;
+  t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+  t.anisotropicFilteringLevel = 4;
   return t;
 }
 

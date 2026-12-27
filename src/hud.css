@@ -1,0 +1,105 @@
+/* Darkroom greens echo the classroom, red thread tracks the danger window. */
+#in-game, #in-game * { box-sizing:border-box }
+#in-game [hidden], #in-game[hidden], #gate-bar button[hidden] { display:none }
+#in-game {
+  position:fixed; inset:0; z-index:2; pointer-events:none; user-select:none;
+  color:#f0f1df; font:clamp(13px,1vw,17px)/1.6 "Microsoft YaHei",sans-serif;
+  --ink:#d44c3e; --fog:#b5cdc3; --glass:#061415eb;
+}
+#in-game kbd {
+  display:inline-block; padding:.12em .52em; min-width:1.95em; text-align:center;
+  border:1px solid #f2ead6a6; border-bottom-width:3px; border-radius:4px; color:#fff7dd;
+  font:600 1em/1.35 Consolas,"Microsoft YaHei",monospace; background:#fff6e715;
+}
+#live-badge {
+  position:absolute; top:3.5vh; right:2.6vw; display:flex; align-items:center; gap:6px;
+  padding:.45em .9em; color:#cad5ce; font-size:.9em; background:#031010ba; letter-spacing:.11em;
+}
+#live-time { padding-right:.72em; margin-right:.35em; border-right:1px solid #93a29966; font:1.23em/1 Consolas,monospace }
+#live-badge i { height:1.02em; width:4px; background:#81948c77; transform:skew(-12deg) }
+#live-badge .ink { background:#f35843; box-shadow:0 0 6px #d52d28 }
+#coach {
+  position:absolute; top:5vh; left:3vw; width:clamp(264px,25vw,420px);
+  padding:1.25em 1.4em 1.15em; background:linear-gradient(112deg,#0e2222f7,#071414f5);
+  border:1px solid #abbcb145; border-top:3px solid #d2b487; box-shadow:0 10px 40px #0006;
+}
+.coach-head, .coach-line, #threat-hold { display:flex; gap:.8em; align-items:center }
+.coach-head { justify-content:space-between; color:#dfc294; font-size:.85em; letter-spacing:.12em }
+#step-no { font:1.09em Consolas,monospace; letter-spacing:.06em }
+#in-game .ruler { height:3px; background:#a4b5a333; margin:.8em 0 1.1em; overflow:hidden }
+#in-game .ruler i { display:block; height:100%; background:#c9ae85; transform-origin:left; transform:scaleX(0) }
+.coach-line strong { font:600 1.32em/1.42 SimSun,serif; color:#fff8e9 }
+#step-copy { color:#cfdbd4; margin:.85em 0 1.02em; line-height:1.74 }
+#step-tip { font-size:.81em; padding-top:.8em; border-top:1px solid #e3e2d525; color:#a4b8b0 }
+#threat {
+  position:absolute; top:5vh; left:50%; transform:translateX(-50%); width:min(94vw,26em);
+  background:linear-gradient(110deg,#38191aed,#160e10f6); border:1px solid #ac554f99;
+  border-top:3px solid #e4513f; box-shadow:0 10px 40px #08060777;
+  padding:1em 1.2em; color:#ffb8a1;
+}
+#threat-face { display:grid; grid-template-columns:2.5em 1fr auto; align-items:center; gap:.8em }
+#threat-face svg { display:block; width:100% }
+#threat-name { font:bold 1.32em/1.45 SimSun,serif; color:#fff4d7; letter-spacing:.08em }
+#threat-act { font-size:.83em; color:#f2dac8; margin-top:.2em }
+#threat-left { font:1.54em/1 Consolas,monospace }
+#threat-hold { margin-top:.76em }
+#in-game #threat-hold .ruler { height:6px; flex:1; margin:0; background:#ffffff29 }
+#in-game #threat-hold i { background:#a8eccd }
+#threat-meter { min-width:3ch; text-align:right }
+#in-game:not([hidden]):has(#threat:not([hidden]))~#caption { visibility:hidden }
+#threat-meter { font:1em Consolas,monospace }
+#threat.urgent { border-color:#ff7151; box-shadow:0 8px 42px #8f110966 }
+#threat.holding { color:#b2f0d7; border-top-color:#88d6b9; background:linear-gradient(115deg,#16302dfa,#100f10f5) }
+#threat.holding kbd { background:#81cfb3; color:#09221a; border-color:#c8ffe6 }
+#coach:not([hidden]) + #threat { left:auto; right:3vw; transform:none; width:min(39vw,28em) }
+#guide-keys, #defense-feedback {
+  position:absolute; bottom:4vh; left:2.6vw; padding:.52em 1em;
+  color:#c8d7cf; font-size:.91em; background:#040f10cb; border-left:2px solid #b9d2c280;
+}
+#guide-keys.attention { color:#f7d09b; border-color:#cc8842 }
+#defense-feedback { left:50%; top:7vh; bottom:auto; transform:translateX(-50%); font-size:1em; letter-spacing:.1em; border-color:#97d1b8; color:#adf1d0 }
+#defense-feedback.failed { border-color:#d44c3e; color:#ffc6b1 }
+#caption { bottom:auto; top:3.5vh; font-size:clamp(13px,1.05vw,19px); max-width:68vw }
+#gate-bar #alternate { border:1px solid #adbab175; font-size:15px; background:#09131566 }
+#gate-bar #alternate:hover { background:#aabeba24 }
+#gate-bar #gate-help { border-color:transparent; color:#c6d3ca; text-decoration:underline; text-underline-offset:.45em }
+#gate-bar nav button { flex-shrink:0; white-space:nowrap }
+#gate-bar #story { white-space:pre-line; }
+#scares { font:inherit; color:#eee9da; background:#0e191bdb; border:1px solid #abb3a66b; padding:5px 7px; cursor:pointer }
+#gate-bar select option { background:#102020 }
+#gate-bar .preferences { letter-spacing:.08em; font-size:clamp(12px,.93vw,16px) }
+#hint { background:#020908cd; padding:3svh 4vw; }
+#hint .hint-panel { width:min(94vw,870px); max-width:none; background:linear-gradient(130deg,#132527,#071213); padding:clamp(16px,2.5vw,34px); border:1px solid #99aea752; border-top:3px solid #b84435; }
+#hint .hint-title { font:600 clamp(22px,1.9vw,30px)/1.5 SimSun,serif; margin:0 0 12px; color:#f6ebd8 }
+.hint-sections { display:grid; grid-template-columns:1fr 1fr; gap:1.1em 2.2em }
+#hint h3 { display:flex; align-items:center; color:#e3c494; margin:0 0 .5em; letter-spacing:.11em; font-size:1em; }
+#hint h3::before { content:""; width:14px; height:2px; background:currentColor; margin-right:.6em }
+#hint li { font-size:14px; line-height:1.58; margin:5px 0; color:#c5d8d0 }
+#hint-close { font-size:15px; border-color:#82948a; background:#1f3434 }
+@media(max-width:1000px) {
+  #gate-bar nav { gap:8px }
+  #gate-bar nav button,#gate-bar #gate-help,#gate-bar #alternate { padding:9px 13px; font-size:14px; letter-spacing:.1em }
+  #gate-bar #candidate { display:none }
+  #coach:not([hidden]) + #threat { width:min(49vw,350px) }
+  #guide-keys { bottom:1.4vh }
+}
+@media(max-width:740px) {
+  #gate-bar nav { flex-wrap:wrap }
+  #gate-bar .preferences { gap:7px; letter-spacing:0 }
+  #gate-bar header { top:3vh; flex-wrap:wrap; gap:8px }
+  #gate-bar footer { flex-wrap:wrap; gap:6px }
+  #gate-bar #story { max-width:85vw }
+  #caption { width:max-content; max-width:88vw; top:11vh }
+  #coach { width:min(94vw,324px); top:3vh; padding:12px 15px }
+  #coach:not([hidden]) + #threat { top:auto; bottom:4vh; width:min(94vw,380px) }
+  #in-game #guide-keys { font-size:11px; max-width:94vw }
+  .hint-sections { grid-template-columns:1fr }
+}
+@media(max-height:520px) {
+  #gate-bar { padding-block:68px; justify-content:flex-start; }
+  #gate-bar footer { bottom:1vh }
+  #coach { padding:10px; top:2vh; }
+}
+@media(prefers-reduced-motion: reduce) {
+  #hint,#reticle,#gate-bar button { transition:none }
+}

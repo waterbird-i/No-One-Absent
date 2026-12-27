@@ -1,11 +1,10 @@
-import { ImportMeshAsync, TransformNode, type Camera, type Scene } from '@babylonjs/core';
-import '@babylonjs/loaders/glTF/2.0';
-import '@babylonjs/loaders/glTF/glTFFileLoader';
+import { ImportMeshAsync, TransformNode, type Camera, type Scene } from '../babylon';
 import type { RollCall } from '../core/rollCall';
 
 export class RollCallView {
   private readonly ghost: TransformNode;
   private recoil = 0;
+  private visibleSeconds = 0;
   readonly ready: Promise<void>;
 
   constructor(scene: Scene, camera: Camera) {
@@ -28,16 +27,20 @@ export class RollCallView {
 
   hide(): void {
     this.ghost.setEnabled(false);
-    this.recoil = 0;
+    this.recoil = this.visibleSeconds = 0;
   }
 
   update(dt: number, call: RollCall, failed: boolean): void {
     if (failed) this.recoil = 0.48;
     this.recoil = Math.max(0, this.recoil - dt);
-    if (!call.active && !this.recoil) return this.hide();
+    // Leave a genuine escape window. The ghost only approaches after the warning,
+    // and withdraws immediately when the player starts defending.
+    if (!this.recoil && (!call.active || call.elapsed < 3.2 || call.breath > 0)) return this.hide();
     const t = call.elapsed;
-    const p = this.recoil ? 1 : call.danger;
-    const distance = this.recoil ? 0.285 : 1.21 - 0.84 * Math.sqrt(p) + call.breath * 0.38;
+    this.visibleSeconds += dt;
+    const reveal = Math.min(1, this.visibleSeconds / .95);
+    const p = this.recoil ? 1 : call.danger * reveal;
+    const distance = this.recoil ? 0.285 : 1.21 - 0.84 * Math.sqrt(p) + (1 - reveal) * 1.6;
     const side = call.resolved % 2 ? -1 : 1;
     this.ghost.setEnabled(true);
     this.ghost.position.set(side * 0.25 * (1 - p), 0.09 * (1 - p) + Math.sin(t * 3) * 0.01, distance);

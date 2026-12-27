@@ -1,34 +1,39 @@
+import { DefenseWindow } from './defense';
+
 export type CallEvent = 'knock' | 'safe' | 'marked' | null;
 
 // Each bell can be brought forward by answering quickly, never by revising the same answer.
 export class RollCall {
   private quiet = 0;
-  private held = 0;
-  elapsed = 0;
+  warning: DefenseWindow | null = null;
   resolved = 0;
   escaped = 0;
-  active = false;
-  get danger(): number { return this.elapsed / (8 - this.resolved * 0.65); }
-  get breath(): number { return Math.min(1, this.held / 1.8); }
+  get active(): boolean { return this.warning !== null; }
+  get elapsed(): number { return this.warning?.elapsed ?? 0; }
+  get danger(): number { return this.warning ? this.elapsed / this.warning.duration : 0; }
+  get breath(): number { return this.warning?.progress ?? 0; }
+
+  // Time spent responding to another threat still counts toward the bell.
+  // Its own reaction timer starts only when the player can act.
+  elapse(dt: number): void {
+    if (!this.active && this.resolved < 3) this.quiet += dt;
+  }
 
   tick(dt: number, answered: number, holding: boolean): CallEvent {
     if (this.resolved >= 3) return null;
-    if (!this.active) {
-      this.quiet += dt;
+    if (!this.warning) {
+      this.elapse(dt);
       if (this.quiet < (this.resolved ? 55 : 24) && answered < 2 + this.resolved * 3) return null;
-      this.active = true;
+      this.warning = new DefenseWindow('call', 8 - this.resolved * .65);
       this.quiet = 0;
       return 'knock';
     }
-    this.elapsed += dt;
-    this.held = holding ? this.held + dt : 0;
-    const safe = this.breath >= 1;
-    if (!safe && this.danger < 1) return null;
-    this.active = false;
+    const result = this.warning.tick(dt, holding);
+    if (!result) return null;
+    this.warning = null;
     this.resolved++;
-    if (safe) this.escaped++;
-    this.held = this.elapsed = 0;
-    return safe ? 'safe' : 'marked';
+    if (result === 'safe') this.escaped++;
+    return result;
   }
 }
 

@@ -1,4 +1,4 @@
-import { Color4, DefaultRenderingPipeline, UniversalCamera, Vector3, type Scene } from '@babylonjs/core';
+import { Color4, DefaultRenderingPipeline, UniversalCamera, Vector3, type Scene } from '../babylon';
 import type { Quality } from './graphics';
 import { GazeKind, GazeState, wrapAngle, type GazeStateMachine } from '../core';
 
@@ -115,7 +115,8 @@ export class PlayerView {
 
   /** 被抓的那一下：镜头被扭到 target 上，松开以前鼠标不管用。 */
   forceLook(target: Vector3 | null): void {
-    this.forced = target ? target.clone() : null;
+    if (this.forced && target) this.forced.copyFrom(target);
+    else this.forced = target ? target.clone() : null;
   }
 
   /** 回到低头看卷子的姿势。 */
@@ -169,7 +170,7 @@ export class PlayerView {
     this.vignette += (want - this.vignette) * (1 - Math.exp(-dt * 6));
     const ip = this.scene.imageProcessingConfiguration;
     ip.vignetteWeight = this.vignette;
-    ip.vignetteColor = new Color4(0.35 * threat.rage, 0, 0, 0);
+    ip.vignetteColor.r = 0.35 * threat.rage;
     if (this.pipeline.chromaticAberrationEnabled) this.pipeline.chromaticAberration.aberrationAmount = 60 * this.aberration + 6 * threat.rage;
     if (this.pipeline.grainEnabled) this.pipeline.grain.intensity = 3 + 30 * this.aberration + 8 * threat.suspicion;
   }
