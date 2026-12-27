@@ -291,6 +291,16 @@ export class AudioDirector {
   // ───────────── 老师 ─────────────
 
   /** 高跟鞋：一声脆的「嗒」；在讲台（木头）上多一层空心的「咚」。 */
+  knock(x: number, z: number): void {
+    if (!this.live) return;
+    const dest = this.at(x, 0.77, z);
+    for (const delay of [0, 0.32, 0.87]) {
+      const t = this.now + delay;
+      this.noise(t, 0.09, this.filter('bandpass', 970, 3, this.envGain(dest, t, 0.002, 0.65, 0.08)));
+      this.tone('sine', 134, t, 0.32, this.envGain(dest, t, 0.003, 0.52, 0.27), 53);
+    }
+  }
+
   footstep(x: number, z: number, onPlatform: boolean, loud = 1): void {
     if (!this.live) return;
     const t = this.now;

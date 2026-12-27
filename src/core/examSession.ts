@@ -1,3 +1,4 @@
+import { RollCall, type CallEvent } from './rollCall';
 import { AnswerContext } from './answerExpression';
 import { buildChoice, type ExamQuestion } from './choiceBuilder';
 import { ClassroomLayout } from './classroomLayout';
@@ -18,6 +19,7 @@ export type SessionPhase = (typeof SessionPhase)[keyof typeof SessionPhase];
 /** 一场考试的可调参数。三条推进线（异象强度 / 报时污染 / 死亡退化）刻意错峰（2.4 丝滑技术 4）。 */
 export class SessionConfig {
   roundSize = 9;
+  rollCalls = false;
   /** 4.3：推荐 3,3,3 + 抖动 1（Docs/难度配比标定.md §5）。 */
   mixEasy = 3;
   mixMedium = 3;
@@ -53,6 +55,7 @@ export class SessionEvents {
   readonly gaze: TickResult[] = [];
   readonly phone: PhoneEvent[] = [];
   readonly patrol: PatrolEvent[] = [];
+  call: CallEvent = null;
   died = false;
   timeUp = false;
   /** 巡考这一帧抓了你现行（她已经闪现到你身边）。 */
@@ -63,6 +66,7 @@ export class SessionEvents {
     this.gaze.length = 0;
     this.phone.length = 0;
     this.patrol.length = 0;
+    this.call = null;
     this.died = false;
     this.timeUp = false;
     this.caught = false;
@@ -121,7 +125,12 @@ export class ExamSession {
 
   get phase(): SessionPhase { return this._phase; }
 
+  rollCall = new RollCall();
+  breathingHeld = false;
+
   begin(): void {
+    this.rollCall = new RollCall();
+    this.breathingHeld = false;
     const gen = new ExamRoundGenerator(this.data);
     gen.mode = this.config.mode;
     gen.jitter = this.config.jitter;
@@ -208,6 +217,12 @@ export class ExamSession {
     }
 
     if (!this.gaze.isDead) this.tickListeningRule(dt, events);
+
+    if (this.config.rollCalls && !this.inputLocked && !this.gaze.isDead) {
+      const answered = this.questions.reduce((n, q) => n + Number(q.selected >= 0), 0);
+      events.call = this.rollCall.tick(dt, answered, this.breathingHeld && this.gaze.state === GazeState.Paper);
+      if (events.call === 'marked') events.gaze.push(this.gaze.recordViolation());
+    }
 
     if (this.gaze.isDead) {
       this._phase = SessionPhase.Died;

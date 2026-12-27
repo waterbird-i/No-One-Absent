@@ -196,7 +196,9 @@ export class PhoneView {
     this.thumbAim.copyFrom(this.thumbRest);
 
     this.light = new PointLight('phone.light', new Vector3(0, 0.03, -0.08), scene);
-    this.light.parent = this.root;
+    // Keep the light in the same render pass while the phone opens and closes.
+    this.light.parent = camera;
+    this.light.includedOnlyMeshes = this.root.getChildMeshes().concat(scene.meshes.filter(m => m.name.startsWith('paper')));
     this.light.diffuse = new Color3(1, 0.72, 0.32);
     this.light.specular = Color3.Black();
     this.light.range = 0.7;
@@ -254,8 +256,11 @@ export class PhoneView {
 
     const e = this.shown;
     const shake = this.buzz > 0 ? Math.sin(this.time * 90) * 0.0015 : 0;
-    this.root.position.set(shake, -0.2 + (0.182 * e), 0.15 + 0.035 * e);
+    this.root.position.set(shake, -0.2 + (0.2 * e), 0.15 + 0.091 * e);
     this.root.rotation.x = (1 - e) * -0.5;
+    this.light.position.copyFrom(this.root.position);
+    this.light.position.y += .03;
+    this.light.position.z -= .08;
     this.upper.rotation.x = Math.PI - 0.75 + (0.14 - (Math.PI - 0.75)) * this.open;
 
     for (const km of this.keys) {

@@ -1,11 +1,13 @@
 import {
-  Color3, DirectionalLight, DynamicTexture, GlowLayer, HemisphericLight, Mesh, MeshBuilder, ShadowGenerator,
-  StandardMaterial, TransformNode, Vector3, type AbstractMesh, type Scene,
+  ImportMeshAsync, Color3, DirectionalLight, DynamicTexture, GlowLayer, HemisphericLight, Mesh, MeshBuilder, ShadowGenerator,
+  StandardMaterial, TransformNode, Vector3, type AbstractMesh, Scene,
 } from '@babylonjs/core';
+import { furnish, wear } from './interior';
+import type { Quality } from './graphics';
 import { ClassroomLayout, DeterministicRng, wrapAngle, yawTo, type StringTable } from '../core';
-import { buildStudent, type StudentMesh } from './characters';
-import { bone, flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
-import { drawBlackboard, drawBoardNewspaper, drawClockFace, drawRules, drawSky, terrazzoTexture } from './roomTextures';
+import { buildClass, type StudentMesh } from './characters';
+import { flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
+import { drawBlackboard, drawBoardNewspaper, drawClockFace, drawRules, drawSky, terrazzoTexture, wornDesk } from './roomTextures';
 
 /** 每帧喂给教室的东西。 */
 export interface RoomFrame {
@@ -20,10 +22,10 @@ export interface RoomFrame {
 }
 
 const C = {
-  wall: hex('#efe6cf'), wainscot: hex('#6aa283'), trim: hex('#3f7a5a'), ceiling: hex('#f3f0e8'),
-  frame: hex('#cfd5d8'), sill: hex('#e9e5dc'), curtain: hex('#8dbde0'), curtainDark: hex('#76a8cf'), rail: hex('#9aa3a9'),
+  wall: hex('#efe6cf'), wainscot: hex('#396a60'), trim: hex('#3f7a5a'), ceiling: hex('#f3f0e8'),
+  frame: hex('#554737'), sill: hex('#e9e5dc'), curtain: hex('#45585c'), curtainDark: hex('#283837'), rail: hex('#9aa3a9'),
   door: hex('#8f4b36'), doorFrame: hex('#6b3526'), doorGlass: hex('#2c3a44'), metal: hex('#b9bec2'),
-  deskTop: hex('#e8c089'), deskBox: hex('#c9996a'), steel: hex('#46597a'), seat: hex('#dba86b'),
+  deskTop: hex('#b28b65'), deskBox: hex('#c9996a'), steel: hex('#324c4c'), seat: hex('#dba86b'),
   paper: hex('#f4f1e8'), podium: hex('#a8784e'), podiumEdge: hex('#7e5636'),
   lectern: hex('#9a6a43'), lecternTop: hex('#c28f5f'), lecternPanel: hex('#86583a'),
   boardFrame: hex('#aab1b6'), flag: hex('#d7261e'), star: hex('#ffd83a'), speaker: hex('#b07a4a'), grille: hex('#3b2c24'),
@@ -31,8 +33,8 @@ const C = {
   fixture: hex('#e4e7e8'), fan: hex('#e8ecec'), fanBlade: hex('#d6e3dc'), clockRim: hex('#2a2a2e'),
   trunk: hex('#6b4f3a'), navy: hex('#262f4a'), shoe: hex('#f5f5f2'), red: hex('#c8352f'), white: hex('#f7f7f2'),
 };
-const LOCKERS = [hex('#9ccbe6'), hex('#f1e2bd')];
-const LEAVES = [hex('#4f9a55'), hex('#3f8547'), hex('#5aa85c')];
+const LOCKERS = [hex('#3b5459'), hex('#8a8375')];
+const LEAVES = [hex('#214942'), hex('#20373b'), hex('#20413c')];
 const CASES = ['#e26d5a', '#4f8fd6', '#f2c14e', '#7cc47f', '#b77ad6', '#f08fb0'].map(hex);
 const BOOKS = ['#d9534f', '#5b8def', '#f0ad4e', '#5cb85c', '#9b59b6', '#ecf0f1'].map(hex);
 const BOTTLES = ['#79c7e3', '#f5a3b5', '#b7e07f'].map(hex);
@@ -56,8 +58,19 @@ export class Classroom {
   readonly anomalySpots: Vector3[];
   readonly material: StandardMaterial;
   readonly shadows: ShadowGenerator;
+  private readonly atmosphere: ReturnType<typeof wear>;
+  readonly interiorReady: Promise<void>;
+  readonly propReady: Promise<void>;
+  private readonly alarm: TransformNode;
+  private alarmTime = 0;
+
+  ringAlarm(): void {
+    this.alarmTime = 1.45;
+  }
+
   readonly glow: GlowLayer;
   readonly students: StudentMesh[] = [];
+  readonly studentsReady: Promise<void>;
 
   private readonly hemi: HemisphericLight;
   private readonly sun: DirectionalLight;
@@ -69,6 +82,7 @@ export class Classroom {
   private readonly boardTex: DynamicTexture;
   private readonly rulesTex: DynamicTexture;
   private stare = 0;
+  private roomTime = 0;
 
   constructor(scene: Scene, private readonly table: StringTable, readonly layout: ClassroomLayout = new ClassroomLayout()) {
     const L = layout;
@@ -83,24 +97,27 @@ export class Classroom {
     this.material = vc;
 
     // ── 光：天光 + 窗外斜射进来的太阳（带阴影）+ 只让灯管发光的 glow。
+    scene.fogMode = Scene.FOGMODE_EXP2;
+    scene.fogDensity = 0.075;
+    scene.fogColor = hex('#10242a');
     this.hemi = new HemisphericLight('room.fill', new Vector3(0.15, 1, -0.2), scene);
     this.hemi.intensity = 0.62;
-    this.hemi.diffuse = hex('#fff8ec');
-    this.hemi.groundColor = hex('#6d6a64');
+    this.hemi.diffuse = hex('#8cbdbe');
+    this.hemi.groundColor = hex('#4a4950');
     this.hemi.specular = Color3.Black();
     this.sun = new DirectionalLight('room.sun', new Vector3(-0.62, -0.68, 0.39), scene);
     this.sun.position = new Vector3(9, 10, -5.5);
     this.sun.intensity = 1.05;
-    this.sun.diffuse = hex('#ffefd2');
+    this.sun.diffuse = hex('#bbf3e4');
     this.sun.specular = hex('#2a251c');
-    this.shadows = new ShadowGenerator(2048, this.sun);
+    this.shadows = new ShadowGenerator(1536, this.sun);
     this.shadows.usePercentageCloserFiltering = true;
     this.shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
     this.shadows.bias = 0.0012;
     this.shadows.normalBias = 0.012;
-    this.shadows.setDarkness(0.38);
-    this.glow = new GlowLayer('room.glow', scene, { mainTextureRatio: 0.5, blurKernelSize: 48 });
-    this.glow.intensity = 0.55;
+    this.shadows.setDarkness(0.29);
+    this.glow = new GlowLayer('room.glow', scene, { mainTextureRatio: 0.25, blurKernelSize: 24 });
+    this.glow.intensity = 0.72;
 
     // ── 墙、天花、护墙板、门、窗框、窗帘。
     const T = 0.2;
@@ -135,10 +152,27 @@ export class Classroom {
       shell.box(C.metal, [0.06, 0.03, 0.12], [x0 + 0.1, 1.0, dz + 0.34]);
     }
 
+    // Old surface wiring, conduit clips and a row of ceramic fuses above the classroom doors.
+    for (const y of [2.89,2.94]) {
+      shell.box(C.metal,[7.98,.019,.024],[0,y,z0+.033]);
+      shell.box(C.metal,[.026,.019,D],[x0+.032,y,0]);
+      for (let i=0;i<9;i++) shell.box(C.steel,[.04,.048,.046],[-3.74+i*.93,y,z0+.034]);
+    }
+    for (const q of [-3.75,3.7]){
+      shell.box(C.doorFrame,[.14,.22,.72],[x0+.08,2.48,q]);
+      for(let j=-3;j<=3;j++)shell.box(C.metal,[.03,.125,.06],[x0+.161,2.48,q+.09*j]);
+      shell.box(C.steel,[.03,.62,.017],[x0+.028,2.64,q]);
+    }
+    for (const x of [-3.86,3.86]){
+      shell.box(C.trim,[.26,H,.27],[x,H*.5,z0+.135]);
+      for(let i=0;i<8;i++)shell.box(C.steel,[.13,.015,.06],[x,.25+i*.365,z0+.287]);
+      for (const d of [-.03,.03]) shell.cyl(C.metal,.025,.025,H,[x+d,H*.5,z0+.295],undefined,undefined,8);
+    }
     const glassMat = new StandardMaterial('room.glass', scene);
     glassMat.diffuseColor = hex('#cfe6f2');
     glassMat.specularColor = new Color3(0.5, 0.5, 0.5);
-    glassMat.alpha = 0.12;
+    glassMat.alpha = 0.22;
+    glassMat.emissiveColor = hex('#47817e');
     glassMat.backFaceCulling = false;
     shell.box(C.rail, [0.03, 0.03, D - 0.6], [x1 - 0.14, 2.64, 0]);
     for (const w of WINDOWS) {
@@ -152,6 +186,8 @@ export class Classroom {
         const zc = w + side * (WIN_W / 2 + 0.1);
         for (let k = 0; k < 4; k++) shell.box(k % 2 ? C.curtainDark : C.curtain, [0.06, 2.0, 0.09], [x1 - 0.14 + (k % 2) * 0.025, 1.63, zc + (k - 1.5) * 0.07 * side]);
       }
+      for(const dz of [-.45,.45])shell.box(C.frame,[.032,WIN_TOP-SILL,.019],[fx,(SILL+WIN_TOP)/2,w+dz]);
+      for(const h of [1.32,1.68,2.28])shell.box(C.frame,[.032,.018,WIN_W],[fx,h,w]);
       const pane = MeshBuilder.CreatePlane('room.glass.' + w, { width: WIN_W, height: WIN_TOP - SILL, sideOrientation: Mesh.DOUBLESIDE }, scene);
       pane.position.set(fx, (SILL + WIN_TOP) / 2, w);
       pane.rotation.y = Math.PI / 2;
@@ -229,6 +265,14 @@ export class Classroom {
 
     // ── 天花：六盏日光灯（灯管单独一个发光网格）、两台吊扇。
     const tubes = new Kit(scene, 'tubes');
+    for(let j=-4;j<=4;j++) shell.box(C.metal,[.014,.016,D],[j*.9,H-.009,0]);
+    for(let j=-4;j<=4;j++) shell.box(C.metal,[W,.014,.014],[0,H-.009,j*.9]);
+    for (const fx of [-1.6,1.6]){
+      shell.box(C.steel,[.028,.03,D],[fx,H-.023,0]);
+      for(const fz of [-2.6,0,2.6]){
+        for(const s of [-1,1]) shell.box(C.steel,[.21,.044,.05],[fx,H-.321,fz+s*.612]);
+      }
+    }
     for (const fx of [-1.6, 1.6]) {
       for (const fz of [-2.6, 0, 2.6]) {
         shell.box(C.fixture, [0.16, 0.05, 1.3], [fx, H - 0.3, fz]);
@@ -259,39 +303,20 @@ export class Classroom {
     // ── 课桌椅、每张桌上的卷子和文具、坐着的学生、玩家自己的腿。
     const desks = new Kit(scene, 'desks');
     const rng = new DeterministicRng(20260923);
-    const temp: TransformNode[] = [];
-    const chair = (x: number, z: number, yaw: number): void => {
-      const b = bone(scene, 'chair', null, [x, 0, z], [0, yaw, 0]);
-      temp.push(b);
-      desks.box(C.seat, [0.38, 0.024, 0.36], [0, 0.44, 0], undefined, b);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) desks.box(C.steel, [0.024, 0.43, 0.024], [sx * 0.17, 0.215, sz * 0.15], undefined, b);
-        desks.box(C.steel, [0.024, 0.46, 0.024], [sx * 0.17, 0.67, 0.165], undefined, b);
-      }
-      desks.box(C.seat, [0.38, 0.15, 0.02], [0, 0.8, 0.17], [0.08, 0, 0], b);
-      desks.box(C.steel, [0.34, 0.02, 0.02], [0, 0.12, 0.15], undefined, b);
-    };
-    let student = 0;
+    this.atmosphere = wear(scene);
+    this.interiorReady = furnish(scene, L, m => this.addCaster(m));
+    const occupied: {x:number; z:number}[] = [];
     L.rows.forEach((_, r) => L.cols.forEach((__, c) => {
       const d = L.desk(c, r);
       const seat = L.seat(c, r);
       const isPlayer = L.isPlayerSeat(c, r);
       const isEmpty = L.isEmptySeat(c, r);
-      desks.box(C.deskTop, [0.6, 0.03, 0.42], [d.x, 0.75, d.z]);
-      desks.box(C.deskBox, [0.56, 0.012, 0.36], [d.x, 0.62, d.z - 0.02]);
-      desks.box(C.deskBox, [0.58, 0.13, 0.012], [d.x, 0.68, d.z - 0.2]);
-      for (const s of [-1, 1]) {
-        desks.box(C.deskBox, [0.012, 0.13, 0.38], [d.x + s * 0.284, 0.68, d.z - 0.01]);
-        for (const sz of [-1, 1]) desks.box(C.steel, [0.03, 0.735, 0.03], [d.x + s * 0.27, 0.3675, d.z + sz * 0.18]);
-        desks.box(C.steel, [0.025, 0.025, 0.36], [d.x + s * 0.27, 0.09, d.z]);
-      }
       const books = rng.next(4);
       for (let k = 0; k < books; k++) desks.box(BOOKS[rng.next(BOOKS.length)]!, [0.2, 0.022, 0.27], [d.x - 0.12 + k * 0.05, 0.638 + k * 0.022, d.z - 0.03], [0, (rng.nextFloat() - 0.5) * 0.2, 0]);
-      if (isEmpty) chair(seat.x + 0.07, seat.z + 0.2, 0.28);
-      else chair(seat.x, seat.z, 0);
+
 
       if (!isPlayer) desks.box(C.paper, [0.21, 0.003, 0.297], [d.x + (rng.nextFloat() - 0.5) * 0.06, 0.7665, d.z + 0.02], [0, (rng.nextFloat() - 0.5) * 0.25, 0]);
-      if (isPlayer || (!isEmpty && rng.nextFloat() < 0.8)) {
+      if (!isPlayer && !isEmpty && rng.nextFloat() < 0.8) {
         desks.box(CASES[rng.next(CASES.length)]!, [0.19, 0.035, 0.055], [d.x - 0.19, 0.783, d.z - 0.15], [0, (rng.nextFloat() - 0.5) * 0.3, 0]);
       }
       if (!isPlayer && !isEmpty && rng.nextFloat() < 0.35) desks.cyl(BOTTLES[rng.next(BOTTLES.length)]!, 0.06, 0.065, 0.2, [d.x + 0.24, 0.865, d.z - 0.15], undefined, undefined, 10);
@@ -304,10 +329,10 @@ export class Classroom {
           desks.ball(C.shoe, [0.12, 0.08, 0.21], [seat.x + s * 0.105, 0.045, seat.z - 0.45]);
         }
       }
-      if (!isPlayer && !isEmpty) this.students.push(buildStudent(scene, vc, seat.x, seat.z, Math.PI, rng, student++));
+      if (!isPlayer && !isEmpty) occupied.push(seat);
     }));
     const deskMesh = desks.merge('room.desks', vc);
-    for (const b of temp) b.dispose();
+
 
     // ── 窗外：几棵近处的樟树 + 一块远景板（天、对面教学楼、树梢）。
     const outside = new Kit(scene, 'outside');
@@ -326,6 +351,7 @@ export class Classroom {
     skyMat.specularColor = Color3.Black();
     skyMat.emissiveTexture = this.skyTex;
     skyMat.disableLighting = true;
+    skyMat.fogEnabled = false;
     const sky = MeshBuilder.CreatePlane('room.skyboard', { width: 36, height: 18 }, scene);
     sky.position.set(16, 3.5, 0);
     sky.rotation.y = Math.PI / 2;
@@ -347,15 +373,31 @@ export class Classroom {
     for (const m of [floor, shellMesh, deskMesh]) m.receiveShadows = true;
     this.addCaster(shellMesh);
     this.addCaster(deskMesh);
-    for (const s of this.students) {
-      s.body.receiveShadows = true;
-      s.head.receiveShadows = true;
-      this.addCaster(s.body);
-      this.addCaster(s.head);
-    }
+    this.studentsReady = buildClass(scene, occupied).then(students => {
+      this.students.push(...students);
+      for (const s of students) {
+        this.addCaster(s.body);
+        this.addCaster(s.head);
+      }
+    });
 
     const pd = L.playerDesk;
     this.desk = new Vector3(pd.x, 0.766, pd.z);
+    const surface = this.texturedPlane(scene, 'room.deskSurface', 0.6, 0.42, wornDesk(scene), Color3.Black());
+    surface.position.copyFrom(this.desk);
+    surface.rotation.x = Math.PI / 2;
+    surface.rotation.y = Math.PI;
+    this.alarm = new TransformNode('deskClock', scene);
+    this.alarm.position.set(pd.x - 0.225, this.desk.y, pd.z - 0.084);
+    this.alarm.rotation.y = 0.47 + Math.PI / 2;
+    this.alarm.scaling.setAll(0.89);
+    this.propReady = ImportMeshAsync(import.meta.env.BASE_URL + 'clock-h25.glb', scene).then(({ meshes }) => {
+      meshes[0].parent = this.alarm;
+      for (const part of meshes) {
+        part.isPickable = false;
+        this.addCaster(part);
+      }
+    });
     const pe = L.playerEye;
     this.eye = new Vector3(pe.x, L.eyeHeight, pe.z);
     const empty = L.seat(L.emptyCol, L.emptyRow);
@@ -391,6 +433,15 @@ export class Classroom {
     return pivot;
   }
 
+  configure(mode: Quality): void {
+    this.glow.isEnabled = mode !== 'fast';
+    this.sun.shadowEnabled = mode !== 'fast';
+    const map = this.shadows.getShadowMap()!;
+    // Classroom and pupils stay seated. Use a contact shadow for the walking proctor.
+    map.refreshRate = mode === 'high' ? 4 : 0;
+    map.resetRefreshCounter();
+  }
+
   addCaster(mesh: AbstractMesh): void {
     this.shadows.addShadowCaster(mesh, false);
   }
@@ -399,11 +450,15 @@ export class Classroom {
    * 开考时重画板书与规则墙。黑板写的是卷头那两行；规则墙的第六条只有在你死过之后才会出现。
    */
   refresh(title: string, header: string, hiddenRule: boolean): void {
+    this.alarmTime = 0;
     drawBlackboard(this.boardTex, title, header);
     drawRules(this.rulesTex, this.table, hiddenRule);
   }
 
   update(dt: number, f: RoomFrame): void {
+    this.alarmTime = Math.max(0, this.alarmTime - dt);
+    this.alarm.rotation.z = Math.sin(this.alarmTime * 71) * this.alarmTime * 0.07;
+    this.alarm.position.y = this.desk.y + Math.abs(this.alarm.rotation.z) * 0.035;
     for (const fan of this.fans) fan.rotation.y += dt * FAN_RPS * Math.PI * 2;
 
     const minutes = ((f.wallClockMinutes % 720) + 720) % 720;
@@ -411,10 +466,14 @@ export class Classroom {
     this.hourHand.rotation.z = -(minutes / 720) * Math.PI * 2;
 
     const level = Math.max(0, Math.min(1, f.lights));
-    this.hemi.intensity = 0.04 + 0.58 * level;
-    this.sun.intensity = 1.05 * level;
-    this.tubeMat.emissiveColor.set(0.93 * level, 0.96 * level, level);
-    this.skyTex.level = 0.25 + 0.75 * level;
+    this.roomTime += dt;
+    const dip = Math.max(0, Math.sin(this.roomTime * .51) - .966) * 7;
+    const voltage = 1 - dip * (.5+.5*Math.cos(this.roomTime*52));
+    this.atmosphere(dt,level);
+    this.hemi.intensity = 0.027 + 0.59 * level * voltage;
+    this.sun.intensity = 0.97 * level;
+    this.tubeMat.emissiveColor.set(.76 * level * voltage, .97 * level * voltage, .90 * level * voltage);
+    this.skyTex.level = 0.38 + 0.89 * level;
 
     // 回头：每个人慢慢地、错开一点时间，把脸转向你（头的转轴在脖子上）。
     const rate = f.stare > this.stare ? 0.9 : 2.2;
@@ -422,8 +481,12 @@ export class Classroom {
     this.students.forEach((s, i) => {
       const t = Math.max(0, Math.min(1, this.stare * 1.5 - (i % 6) * 0.08));
       const eased = t * t * (3 - 2 * t);
-      const target = wrapAngle(yawTo(s.neck.x, s.neck.z, f.eye.x, f.eye.z) - Math.PI);
-      s.head.rotation.y = target * eased;
+      const target = wrapAngle(yawTo(s.neck.x, s.neck.z, f.eye.x, f.eye.z) - s.yaw);
+      const breath = Math.sin(this.roomTime*(1.45+i%4*.31)+2*i);
+      s.glints.isVisible = eased > .74;
+      s.head.rotation.y = target*eased + s.tilt*(1-eased);
+      s.head.rotation.x = (.041*breath-.04+.5*s.tilt)*(1-eased) - .44*eased;
+      s.head.rotation.z = s.tilt*(.6+eased) + .03*breath;
     });
   }
 }

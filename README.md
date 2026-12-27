@@ -5,7 +5,67 @@
 **玩法一句话**：卷子上的题不用真答——每道题旁印着 4 位题码，掏出翻盖机**搜题**（准、贵、要一直掏着）或**问学霸**（便宜、慢、会错）拿答案；监考在过道里巡逻，被她看见作弊，她会**闪现到你身旁**记名，同场记满 3 次即死。
 
 
-## 直接玩
+## 本地开发版《A+ · 夜考》
+
+Windows 在仓库根目录双击 **Play.cmd**，浏览器会打开本机预览。保持命令窗口开启，关闭后服务停止。脚本优先使用已有 dist，开发时用 npm run dev，修改后请 npm run build 刷新成品。推荐桌面版 Chrome 或 Edge，键鼠操作，有突然声响、惊吓和闪光。
+
+在 9 道题中答对至少 6 道。低头看题，空格开手机，按 1 搜题，输入卷面上的四位题码再按 Enter，等待结果出现。空格收起，按 1–4 作答、W/S 翻页。遇到敲桌声和人偶时，收手机并低头按住 F 约两秒。按住 Enter 1.1 秒交卷。Esc 暂停，H 查看帮助。鼠标锁定不可用时按住左键拖动视线。
+
+### 维护记录
+
+本地开发起点为 2026-09-24 的 4659e04。原版有完整的考场循环、数据校验、CI、Pages 和浏览器冒烟测试，首轮校验为 106 项单测通过。原来正常提交、空卷和最后一次留级都回到开始菜单。夜考增加成绩与结局页、低头屏息、可见的记名次数、夜间光照、桌面道具、启动器和 Windows 冒烟支持。当前仍为单考场，重新加载页面不会保存进度。
+
+点名按已答题数或经过时间触发。答到第 2、5、8 题可提前触发，首次最晚等 24 秒，后续间隔最多 55 秒。每次连续屏息 1.8 秒算成功，漏掉一次记名，三次死亡后年份倒退。监考贴脸时点名暂停。答对不足 6 题为补考，达标准予离场，无死亡无记名满分为隐藏结局，第 5 次死亡为永久留校。
+
+### 画质和排查卡顿
+
+开考前或暂停时可以选画质，浏览器会记住选择。按 F3 显示最近一秒的帧率、渲染后端和实际画布分辨率。对比时先确认当前显示的像素数。游戏窗口在 4K 桌面铺满时也可能用较低的分辨率渲染。
+
+- 自动模式以约 207 万像素为目标。连续两秒低于 48 FPS 时降低分辨率，连续十二秒达到 58 FPS 时逐步恢复。静态教室使用缓存阴影，动态角色使用贴地阴影。
+- 流畅模式以约 104 万像素为目标，关闭投影、泛光和 FXAA。精细模式以约 415 万像素为目标，每四帧刷新阴影，开启胶片颗粒和惊吓时的色差。
+- 默认使用 WebGL，优先请求高性能显卡。在支持的系统上可在游戏地址后加 `?renderer=webgpu` 对比 WebGPU。画质与后端的效果受浏览器及显卡驱动影响。
+
+### 监考与教室
+
+[考场视角](Docs/night-exam/room.jpg) · [监考与同学](Docs/night-exam/patrol.jpg) · [试卷](Docs/night-exam/paper.jpg) · [点名](Docs/night-exam/ghost.jpg)
+
+截图来自本地浏览器渲染。巡考、全班回头和近景使用测试脚本固定角色动作和相机，方便逐次对比。
+
+- [监考老师](https://studio.tripo3d.ai/zh/workspace/generate/e2523f9b-0f9a-4c94-9011-1647afe32d1d)和[同学](https://studio.tripo3d.ai/zh/workspace/generate/b96af1bb-b25d-4aac-a409-16852e408667)使用 Tripo H2.5 生成。原件为 `models/teacher-source.glb` 和 `models/student-source.glb`，Blender 工程与网页模型分别位于 `models` 和 `public`。两件免费版角色素材仅用于非商业用途，商用前需另行取得授权或替换。
+- Blender 整理朝向、压缩贴图、减少面数，移除同学模型自带的桌椅并修补衣物。网页端在 `src/game/characters.ts` 绑定监考骨骼，控制步态、俯身、视线、记名册和异常面孔。全班共用一个坐姿体型和贴图，使用不同发型和头部动作。
+- `models/classroom.blend` 是独立课桌椅组合。完整教室按 `ClassroomLayout` 实时布置。墙面、地面接触阴影、窗雨、浮尘、讲台灯和走廊警示灯由 `src/game/interior.ts` 与 `src/game/classroom.ts` 生成。
+
+重建时先备份手改的同名 Blender 文件，以下命令会重新导出模型。将 blender 替换为本机 Blender 4.5 可执行文件，首次运行解码工具需要联网。
+
+```powershell
+foreach ($role in 'teacher','student') {
+  $decoded = Join-Path $env:TEMP "aplus-$role-decoded.glb"
+  npm exec --yes --package=@gltf-transform/cli@4.2.1 -- gltf-transform dequantize "models/$role-source.glb" $decoded
+  $yaw = if ($role -eq 'teacher') { -90 } else { 0 }
+  blender -b --factory-startup --python-exit-code 1 -P models/characters.py -- $role $decoded $yaw
+}
+blender -b --factory-startup --python-exit-code 1 -P models/classroom.py
+npm run build
+```
+
+可运行 `npm run smoke` 测浏览器交互。在 PowerShell 中设 `$env:BENCH='1'` 和 `$env:SMOKE_HEADED='1'` 后再运行该命令，可用临时浏览器配置测量桌面、环视和手机场景。另设 `$env:BENCH_RUN='1'` 可测连续操作，`$env:BENCH_4K='1'` 请求较大的测试窗口，实际尺寸以输出为准。测试完成后关闭这个终端或清空这些环境变量。
+
+### 美术与授权
+
+- models/rollcall.blend 为 Blender 4.5 制作的瓷面人偶，models/clock.blend 为手工重建的双铃闹钟。两份源文件都已保留。游戏现在加载 public/rollcall.glb 与 public/clock-h25.glb，原重建版 public/clock.glb 作为备份。可在仓库根目录用 Blender 后台运行 models/rollcall.py 和 models/clock.py 重建，注意脚本会覆盖同名 blend 和 GLB。
+- 当前闹钟使用 [Tripo H2.5 原网格](https://studio.tripo3d.ai/zh/workspace/generate/6d778a0f-79fb-4e29-9870-47d5b4f21d28)。models/clock-h25.glb 为 Tripo 工作台提供的 GLB 原文件，models/clock-h25.blend 为 Blender 4.5.9 减面和缩图后的可编辑版本，网页资产为 10,000 面。免费版模型只用于非商用，商业发行前请更换该资产或获得授权。
+- 如需重新构建 H2.5 网页模型，从项目根目录运行以下 PowerShell 命令。把 blender 换成本机程序路径即可，无需重新提交 Tripo 任务。首次解码时 npm 需要联网。
+
+```powershell
+npm exec --yes --package=@gltf-transform/cli@4.2.1 -- gltf-transform dequantize models/clock-h25.glb "$env:TEMP\aplus-clock-decoded.glb"
+blender -b --factory-startup --python-exit-code 1 -P models/optimize_clock.py -- "$env:TEMP\aplus-clock-decoded.glb"
+npm run build
+```
+
+- 备份版双铃闹钟参考 [Tripo 生成资产](https://studio.tripo3d.ai/zh/workspace/generate/42576ddd-885e-4a56-a14f-175f1795561c)。使用公开预览 models/tripo-clock.webp 作表盘 UV 贴图，没有导出 H3.5 原网格。依据 [Tripo 免费方案说明](https://www.tripo3d.ai/help/billing/free-plan-features-and-trial-information)，该道具仅限非商用。商业发行前替换道具或另外取得对应授权。
+- src/hall.png 是为本项目生成的静态标题插画，游戏内场景为 Babylon.js 实时渲染。原有环境答案源挂点仍未完成。
+
+## 上游旧版链接
 
 **https://waterbird-i.github.io/A-Plus/** —— 每次 push 到 `main` 由 `.github/workflows/pages.yml` 重建。
 真人测试就用这个链接（`?seed=4242` 固定种子复现同一张卷子，`?debug` 出调试面板）。
@@ -40,10 +100,10 @@
 npm install
 
 npm run dev        # 开发服务器，浏览器打开终端里给的地址；开发版自带调试面板（默认关着，按 \` 开）
-npm test           # Vitest：逻辑测试 + 硬编码扫描（106 条）
+npm test           # Vitest：逻辑测试 + 硬编码扫描（110 条）
 npm run validate   # 两个 CSV 校验器（文本表 + 答案链）
 npm run build      # 类型检查 + 生产构建到 dist/（npm run preview 本地预览）
-npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chrome，13 项断言
+npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chrome，夜考版 19 项断言
 ```
 
 **CI**（`.github/workflows/ci.yml`）在每次 push / PR 上跑校验、类型检查、测试、构建四道门。
@@ -74,7 +134,7 @@ npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chro
 4. **数据与文本分表。** 答案 / 落位池 / 遮挡是**关卡设计**（`Assets/Data`），题干是**文本**（`Assets/Localization`）。
    两者变更频率与责任人不同，混成一张表会让「校训改一个字」牵动整行设计数据。
 
-## 当前状态
+## 上游基线状态（4659e04）
 
 | 项 | 状态 |
 |---|---|

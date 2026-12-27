@@ -1,11 +1,14 @@
-import { EngineFactory, Scene } from '@babylonjs/core';
+import { Engine, EngineFactory, Scene } from '@babylonjs/core';
 import { GazeState, PhoneKey } from './core';
 import { loadBundledData } from './data/browserData';
 import { Classroom } from './game/classroom';
 import { DebugOverlay } from './game/debugOverlay';
 import { ExamController } from './game/examController';
 import { HintOverlay } from './game/hintOverlay';
+import { Graphics } from './game/graphics';
+import { showMenu } from './game/menu';
 import './style.css';
+import './menu.css';
 
 /** 手机掏着时，键盘怎么落到手机键上。先看 e.key（Shift+8 = *，Shift+3 = #），再看物理键位。 */
 function phoneKeyFor(e: KeyboardEvent): PhoneKey | null {
@@ -32,7 +35,7 @@ function phoneKeyFor(e: KeyboardEvent): PhoneKey | null {
 
 async function boot(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
-  const gateBar = document.getElementById('gate-bar') as HTMLDivElement;
+  const gateBar = document.getElementById('gate-bar')!;
   const gate = document.getElementById('gate') as HTMLButtonElement;
   const gateHelp = document.getElementById('gate-help') as HTMLButtonElement;
   const flash = document.getElementById('flash') as HTMLElement;
@@ -41,13 +44,19 @@ async function boot(): Promise<void> {
   const problems = [...table.problems, ...data.problems, ...data.labels.problems];
   if (problems.length > 0) console.warn(problems);
 
-  const engine = await EngineFactory.CreateAsync(canvas, { antialias: true, stencil: true });
+  gate.textContent = table.get('ui.menu.loading');
+  const opts = { antialias: false, stencil: true, powerPreference: 'high-performance' as const };
+  // Default to WebGL for consistent frame times when showing the phone and changing views.
+  const webgl = new URLSearchParams(location.search).get('renderer') !== 'webgpu' && Engine.IsSupported;
+  const engine = webgl ? new Engine(canvas, false, opts) : await EngineFactory.CreateAsync(canvas, opts);
   // 「要调试」= 开发构建，或生产版带了 ?debug。
   // 引擎必须在 controller 之前就能看到：万一 EngineFactory 静默退回 NullEngine
   // （画面全黑却一条报错都没有），得有个地方能把「你到底给了我哪个引擎」问出来。
   const wantsDebug = import.meta.env.DEV || location.search.includes('debug');
   if (wantsDebug) (window as unknown as { __engine: unknown }).__engine = engine;
   const scene = new Scene(engine);
+  const graphics = new Graphics(engine, scene, table);
+  document.getElementById('quality-label')!.textContent = table.get('ui.graphics.label');
   const room = new Classroom(scene, table);
   const seed = Number(new URLSearchParams(location.search).get('seed') ?? Date.now() % 1000000) | 0;
   const caption = document.createElement('div');
@@ -55,6 +64,14 @@ async function boot(): Promise<void> {
   document.body.appendChild(caption);
   const game = new ExamController(scene, room, data, table, flash, caption, seed);
   scene.activeCamera = game.view.camera;
+  const configure = () => {
+    game.view.configure(graphics.quality);
+    room.configure(graphics.quality);
+  };
+  document.getElementById('graphics')!.addEventListener('change', configure);
+  configure();
+  await Promise.all([game.teacher.ready, game.haunting.ready, room.propReady, room.interiorReady, room.studentsReady]);
+  gate.disabled = gateHelp.disabled = false;
 
   // 调试面板：默认关着，按 ` 才出来（而且只有开发构建或 ?debug 才有这个东西）。
   const debug = wantsDebug ? new DebugOverlay(document.body) : null;
@@ -62,7 +79,7 @@ async function boot(): Promise<void> {
   if (wantsDebug) (window as unknown as { __aplus: unknown }).__aplus = game;
 
   // 「怎么玩」自己占一屏：平时不出现，只有玩家点开始按钮旁边那颗、或按 H 才弹。
-  const help = new HintOverlay(document.body, table, 'ui.pause.resume', () => refreshGate());
+  const help = new HintOverlay(document.body, table, 'ui.menu.back', () => refreshGate());
   const reticle = document.createElement('div');
   reticle.id = 'reticle';
   document.body.appendChild(reticle);
@@ -70,18 +87,20 @@ async function boot(): Promise<void> {
   cursor.id = 'phone-cursor';
   document.body.appendChild(cursor);
   let started = false;
+  let dragMode = false;
 
   // 只有没锁鼠标时（开始 / 暂停 / 一轮结束）才露按钮；教学那一屏开着时按钮让位。
   function refreshGate(): void {
     const locked = document.pointerLockElement === canvas;
-    const showBar = !locked && !help.visible;
+    const showBar = !locked && !dragMode && !help.visible;
     gateBar.style.display = showBar ? 'flex' : 'none';
-    if (showBar) gate.textContent = table.get(started && !game.runComplete ? 'ui.pause.resume' : 'ui.menu.start');
+    if (showBar) showMenu(game, table, started);
   }
 
   /** 开教学就等于暂停：顺带退出鼠标锁定，所以它永远不会盖在正在进行的考试上。 */
   const setHelp = (open: boolean): void => {
     if (open === help.visible) return;
+    if (open && dragMode) setPlaying(false);
     if (open) help.show();
     else help.hide();
     if (open && document.pointerLockElement === canvas) void document.exitPointerLock();
@@ -95,24 +114,48 @@ async function boot(): Promise<void> {
     game.audio.unlock();
     if (game.runComplete) game.restartRun((Date.now() % 1000000) | 0);
     started = true;
-    await canvas.requestPointerLock();
+    gate.blur();
+    try {
+      await canvas.requestPointerLock();
+    } catch {
+      setPlaying(true, true);
+    }
   });
-  gateHelp.addEventListener('click', () => setHelp(true));
-  document.addEventListener('pointerlockchange', () => {
-    const locked = document.pointerLockElement === canvas;
-    game.paused = !locked;
-    game.audio.setPaused(!locked);
+  function setPlaying(live: boolean, drag = false): void {
+    dragMode = live && drag;
+    game.paused = !live;
+    game.audio.setPaused(!live);
     game.setSubmitHeld(false);
+    game.session.breathingHeld = false;
+    canvas.classList.toggle('drag', dragMode);
+    if (dragMode) game.notify(table.get('ui.menu.drag'));
     refreshGate();
+  }
+  gateHelp.addEventListener('click', () => setHelp(true));
+  document.addEventListener('pointerlockchange', () => setPlaying(document.pointerLockElement === canvas));
+  document.addEventListener('pointerlockerror', () => {
+    if (started && !game.runComplete && !help.visible) setPlaying(true, true);
+  });
+  window.addEventListener('blur', () => {
+    if (dragMode) setPlaying(false);
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
   });
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('mousedown', (e) => {
     // 左键 = 用准星点卷子上的翻题按钮；掏着手机时 = 点光标下的手机键。
+    if (dragMode && game.phoneOut) {
+      game.cursor.x = e.offsetX;
+      game.cursor.y = e.offsetY;
+    }
     if (e.button === 0) game.click();
   });
   document.addEventListener('mousemove', (e) => {
-    if (!game.paused) game.look(e.movementX, e.movementY);
+    if (game.paused) return;
+    if (dragMode && game.phoneOut) {
+      game.cursor.x = e.clientX;
+      game.cursor.y = e.clientY;
+    } else if (!dragMode || e.buttons === 1) game.look(e.movementX, e.movementY);
   });
   canvas.addEventListener('wheel', (e) => {
     if (!game.paused) game.flip(e.deltaY > 0 ? 1 : -1);
@@ -123,6 +166,8 @@ async function boot(): Promise<void> {
     if (e.code === 'KeyH') { e.preventDefault(); setHelp(!help.visible); return; }
     if (e.code === 'Escape' && help.visible) { setHelp(false); return; }
     if (game.paused) return;
+    if (e.code === 'Escape' && dragMode) { setPlaying(false); return; }
+    if (e.code === 'KeyF') { game.session.breathingHeld = true; return; }
     if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) game.togglePhone();
@@ -136,19 +181,28 @@ async function boot(): Promise<void> {
       }
       return;
     }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') { game.setSubmitHeld(true); return; }
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); game.setSubmitHeld(true); return; }
     if (e.code === 'ArrowDown' || e.code === 'KeyS') game.flip(1);
     if (e.code === 'ArrowUp' || e.code === 'KeyW') game.flip(-1);
     const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
     if (digit) game.select(parseInt(digit[1]!, 10) - 1);
   });
   window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyF') game.session.breathingHeld = false;
     if (e.code === 'Enter' || e.code === 'NumpadEnter') game.setSubmitHeld(false);
   });
 
+  let menuDrawn = false;
   engine.runRenderLoop(() => {
-    game.update(engine.getDeltaTime() / 1000);
-    if (game.runComplete && document.pointerLockElement === canvas) document.exitPointerLock();
+    if (game.paused && menuDrawn) return;
+    menuDrawn = game.paused;
+    const dt = engine.getDeltaTime() / 1000;
+    if (!game.paused) graphics.sample(dt);
+    game.update(dt);
+    if (game.runComplete && !game.paused) {
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      else setPlaying(false);
+    }
     scene.render();
     // 准星只在看着卷子时露出来 —— 那是唯一需要瞄准的地方。
     const live = !game.paused && !game.runComplete && !game.dying;
@@ -163,7 +217,12 @@ async function boot(): Promise<void> {
     }
     debug?.render(game, engine.getFps());
   });
-  window.addEventListener('resize', () => engine.resize());
 }
 
-void boot();
+void boot().catch((error) => {
+  console.error(error);
+  const gate = document.getElementById('gate') as HTMLButtonElement;
+  gate.textContent = loadBundledData().table.get('ui.menu.reload');
+  gate.disabled = false;
+  gate.onclick = () => location.reload();
+});

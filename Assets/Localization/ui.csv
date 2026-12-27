@@ -14,7 +14,7 @@ ui.error.missing_key,［缺文本：{0}］,内部,,n/a,,,,开发期回落；发�
 ui.note.zero_hud,本作没有 HUD。,界面,,n/a,,,,状态都做在世界里：时间在广播（3.1）· 记名在讲台（2.6）· 电量在手机（5.4）
 ui.hint.title,怎么玩,界面,,n/a,,,,开局操作提示的标题
 ui.hint.look,鼠标就是你的视线：抬头看教室，低头看卷子,界面,,n/a,,,,决策：抬头低头不再用右键切换，改由俯仰角判定
-ui.hint.paper,只有低头盯着卷子才能作答 —— 那是唯一的安全区,界面,,n/a,,,,
+ui.hint.paper,只有低头盯着卷子才能作答 —— 点名时也要保持低头,界面,,n/a,,,,
 ui.hint.flip,翻题：把视线对准卷子上的上一题 / 下一题按钮，点左键；也可以滚轮或 W S,界面,,n/a,,,,
 ui.hint.answer,1 到 4 选答案；按住 Enter 交卷,界面,,n/a,,,,决策 #42：Enter 在手机上是「确定」，所以交卷改成按住
 ui.hint.phone,题不是让你真答的 —— 答案都在翻盖机里。空格掏出 / 收起,界面,,n/a,,,,★决策 #42：手机就是解题器（参考 I Didn't Cheat）
@@ -25,3 +25,39 @@ ui.hint.teacher,老师会下来巡考：听高跟鞋的声音。她停下来转�
 ui.hint.gaze,被她抓到，她会出现在你身边盯着你 —— 这时候千万别抬头。被记名三次就完了,界面,,n/a,,,,决策 #37 + #44
 ui.paper.prev,上一题,界面,,n/a,,,,卷面按钮，写在纸上
 ui.paper.next,下一题,界面,,n/a,,,,卷面按钮，写在纸上
+ui.hint.goal,九题答对六题即可离场。满分且从未记名或死亡，能看到另一种结局。,界面,,n/a,,,,
+ui.hint.call,听到三下敲桌声，立刻收手机、低头看卷子，连续按住 F 屏息约两秒。超时会被记名。,界面,,n/a,,,,
+ui.call.phone,零七一三。收起手机，别出声。〔空格〕,界面,,n/a,,,,
+ui.call.look,零七一三。低头看卷子。〔鼠标下移〕,界面,,n/a,,,,
+ui.call.hold,别回答。按住 F 屏息,界面,,n/a,,,,
+ui.call.safe,……她念到了下一个名字。,界面,,n/a,,,,
+ui.call.marked,有人替你答了「到」。记名一次。,界面,,n/a,,,,
+ui.menu.subtitle,夜 考,界面,,n/a,,,,
+ui.menu.school,第七中学　／　封闭考场,界面,,n/a,,,,
+ui.menu.rule,九题答对六题，才准离开。,界面,,n/a,,,,
+ui.menu.candidate,考号,界面,,n/a,,,,
+ui.menu.audio,建议佩戴耳机,界面,,n/a,,,,
+ui.menu.warning,含突发惊吓与闪光,界面,,n/a,,,,
+ui.menu.retry,重新考试,界面,,n/a,,,,
+ui.menu.paused,考试暂停,界面,,n/a,,,,
+ui.menu.marks,本场记名,界面,,n/a,,,,
+ui.menu.attempt,轮次,界面,,n/a,,,,
+ui.menu.score,答对,界面,,n/a,,,,
+ui.menu.answered,已答,界面,,n/a,,,,
+ui.menu.back,返回,界面,,n/a,,,,
+ui.menu.loading,正在分发试卷…,界面,,n/a,,,,
+ui.menu.drag,鼠标未锁定，按住左键拖动视线，按 Esc 暂停。,界面,,n/a,,,,
+ui.ending.repeat,补考通知,界面,,n/a,,,,
+ui.ending.repeat_story,分数不够。你推开教室的门，里面的人正等着你交卷。,界面,,n/a,,,,
+ui.ending.escape,准予离场,界面,,n/a,,,,
+ui.ending.escape_story,你走进清晨的操场。背后的广播还在念你的考号。,界面,,n/a,,,,
+ui.ending.perfect,查无此人,界面,,n/a,,,,
+ui.ending.perfect_story,满分。记名册上从未有过你，连第七中学也从地图上消失了。,界面,,n/a,,,,
+ui.ending.lost,永久留校,界面,,n/a,,,,
+ui.ending.lost_story,第五次醒来，你站在讲台上。手里的红册子还差一个名字。,界面,,n/a,,,,
+ui.menu.reload,加载失败，点击重试,界面,,n/a,,,,
+ui.graphics.label,画质,界面,,n/a,,,,
+ui.graphics.fast,流畅,界面,,n/a,,,,
+ui.graphics.auto,自动,界面,,n/a,,,,
+ui.graphics.high,精细,界面,,n/a,,,,
+ui.graphics.hint,Esc 暂停后可调画质。F3 显示帧率。鼠标未锁定时，按住左键拖动视线。,界面,,n/a,,,,

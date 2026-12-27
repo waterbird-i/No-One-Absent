@@ -10,6 +10,8 @@ import type { StringTable } from '../core';
  * 文案全部来自 String Table（硬规则 2：源码里一个中文字面量都不留），这里只按顺序点 key。
  */
 const HINT_KEYS = [
+  'ui.hint.goal',
+  'ui.hint.call',
   'ui.hint.look',
   'ui.hint.paper',
   'ui.hint.flip',
@@ -20,6 +22,7 @@ const HINT_KEYS = [
   'ui.hint.keys',
   'ui.hint.teacher',
   'ui.hint.gaze',
+  'ui.graphics.hint',
 ];
 
 export class HintOverlay {

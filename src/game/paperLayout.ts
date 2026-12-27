@@ -33,8 +33,8 @@ export const BTN_OFFSET_X = 0.052;
 /** 文字块的上下边界（贴图像素）：整体躲开两条按钮带。 */
 export const TEXT_TOP_PX = BAND_PX + 60;
 export const TEXT_BOTTOM_PX = PAPER_TEX_H - BAND_PX - 60;
-/** 题干从文字块顶端往下 270px 开始。 */
-export const QUESTION_OFFSET_PX = 270;
+/** 题干从文字块顶端往下 321px 开始。 */
+export const QUESTION_OFFSET_PX = 321;
 
 export interface LocalRect {
   /** 纸面局部坐标（米），原点在纸心，+Y 是纸的一条长边方向。 */

@@ -1,11 +1,12 @@
 import { Color4, DefaultRenderingPipeline, UniversalCamera, Vector3, type Scene } from '@babylonjs/core';
+import type { Quality } from './graphics';
 import { GazeKind, GazeState, wrapAngle, type GazeStateMachine } from '../core';
 
 const DEG = Math.PI / 180;
 /** 坐着面朝黑板（-Z）。 */
 const FACING_BOARD = Math.PI;
 /** 开局的视线落点：课桌卷子中心（几何上约 51° 俯角）。 */
-const START_PITCH = 52 * DEG;
+const START_PITCH = 55 * DEG;
 /** 掏手机：低头看腿上（桌肚下面）。 */
 const PHONE_PITCH = 60 * DEG;
 /** 抬头能抬到吊扇、低头能低到桌沿 —— 异象有一处就在吊扇上，抬不到位就瞪不走它。 */
@@ -65,15 +66,19 @@ export class PlayerView {
     ip.exposure = 1.04;
 
     this.pipeline = new DefaultRenderingPipeline('fx', false, scene, [this.camera]);
-    this.pipeline.samples = 4;
-    this.pipeline.fxaaEnabled = true;
-    this.pipeline.grainEnabled = true;
-    this.pipeline.grain.intensity = 5;
-    this.pipeline.grain.animated = true;
-    this.pipeline.chromaticAberrationEnabled = true;
-    this.pipeline.chromaticAberration.aberrationAmount = 0;
-    this.pipeline.chromaticAberration.radialIntensity = 0.8;
+    this.pipeline.samples = 1;
     this.pipeline.imageProcessingEnabled = true;
+  }
+
+  configure(mode: Quality): void {
+    this.pipeline.fxaaEnabled = mode !== 'fast';
+    this.pipeline.grainEnabled = mode === 'high';
+    this.pipeline.chromaticAberrationEnabled = mode === 'high';
+    if (this.pipeline.chromaticAberrationEnabled) {
+      this.pipeline.chromaticAberration.aberrationAmount = 0;
+      this.pipeline.chromaticAberration.radialIntensity = 0.8;
+      this.pipeline.grain.animated = true;
+    }
   }
 
   /** 玩家想看的俯仰角（度，正 = 低头）。视线状态就是从这里读出来的。 */
@@ -134,7 +139,7 @@ export class PlayerView {
       yaw = Math.atan2(d.x, d.z);
       pitch = Math.atan2(-d.y, Math.hypot(d.x, d.z));
     }
-    const k = 1 - Math.exp(-dt * (this.forced ? 28 : 12));
+    const k = this.forced ? 1 - Math.exp(-dt * 28) : 1;
     this.base.yaw += wrapAngle(yaw - this.base.yaw) * k;
     this.base.pitch += (pitch - this.base.pitch) * k;
     if (this.forced) {
@@ -152,7 +157,9 @@ export class PlayerView {
       Math.sin(this.time * 37) * s * 0.6,
     );
     this.phoneZoom += ((this.phoneOut ? 1 : 0) - this.phoneZoom) * (1 - Math.exp(-dt * 7));
-    this.camera.fov = (BASE_FOV + (PHONE_FOV - BASE_FOV) * this.phoneZoom) * (1 - 0.22 * this.fovKick);
+    const read = clamp((this.base.pitch / DEG - 24) / 22, 0, 1);
+    const normal = BASE_FOV - read * 20 * DEG;
+    this.camera.fov = (normal + (PHONE_FOV - normal) * this.phoneZoom) * (1 - 0.22 * this.fovKick);
 
     // 被看着的压力：边缘由外向内收拢；她越起疑越紧；她暴怒时发红。
     let want = gaze.state === GazeState.LookingAround ? 2.2 : gaze.state === GazeState.Phone ? 3.5 : 1.2;
@@ -163,8 +170,8 @@ export class PlayerView {
     const ip = this.scene.imageProcessingConfiguration;
     ip.vignetteWeight = this.vignette;
     ip.vignetteColor = new Color4(0.35 * threat.rage, 0, 0, 0);
-    this.pipeline.chromaticAberration.aberrationAmount = 60 * this.aberration + 6 * threat.rage;
-    this.pipeline.grain.intensity = 5 + 30 * this.aberration + 8 * threat.suspicion;
+    if (this.pipeline.chromaticAberrationEnabled) this.pipeline.chromaticAberration.aberrationAmount = 60 * this.aberration + 6 * threat.rage;
+    if (this.pipeline.grainEnabled) this.pipeline.grain.intensity = 3 + 30 * this.aberration + 8 * threat.suspicion;
   }
 }
 

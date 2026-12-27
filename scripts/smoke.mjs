@@ -15,20 +15,21 @@
  *   SMOKE_HEADED=1  不带头跑（看得到画面，用来排查）
  *   SMOKE_URL=https://…  改测一个已经发出去的地址（不构建、不起本地服务）
  */
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CHROME = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME_BIN ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const HEADED = process.env.SMOKE_HEADED === '1';
 const DEV_PORT = 5199;
 const CDP_PORT = 9333;
 // ?debug 是生产构建里打开调试钩子的开关（见 src/main.ts 的 wantsDebug）。
 // SMOKE_URL 给了就用它（线上地址），否则构建本地产物自己起服务。
 const REMOTE = (process.env.SMOKE_URL ?? '').replace(/\/$/, '');
-const URL_ = `${REMOTE || `http://127.0.0.1:${DEV_PORT}`}/?seed=4242&debug=1`;
-const VITE_BIN = new URL('../node_modules/vite/bin/vite.js', import.meta.url).pathname;
+const URL_ = `${REMOTE || `http://127.0.0.1:${DEV_PORT}`}/?seed=4242&debug=1${process.env.BENCH_GPU ? '&renderer=webgpu' : ''}`;
+const VITE_BIN = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
 
 const checks = [];
 function check(name, ok, detail = '') {
@@ -100,7 +101,8 @@ async function main() {
     // 冒烟跑的是**构建产物**，不是 dev server：分块路径、base、压缩，
     // 以及「同一个 Babylon 模块被拆成两份实例」这类问题，只有产物上才看得见。
     await new Promise((resolve, reject) => {
-      const b = spawn('npm', ['run', 'build'], { stdio: ['ignore', 'inherit', 'inherit'] });
+      const b = spawn(process.execPath, [process.env.npm_execpath ?? join(process.execPath, '..', 'node_modules/npm/bin/npm-cli.js'), 'run', 'build'], { stdio: ['ignore', 'inherit', 'inherit'] });
+      b.on('error', reject);
       b.on('exit', (code) => (code === 0 ? resolve() : reject(new Error('npm run build failed, exit ' + code))));
     });
     // 直接跑本地 vite 的入口，不经 npx：npx 会再套一层进程，
@@ -127,7 +129,7 @@ async function main() {
     // 页面不可见时 Chrome 会节流 rAF，那样游戏就「不动」了。
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
-    '--window-size=960,600',
+    process.env.BENCH_4K ? '--window-size=3862,2258' : (process.env.BENCH || process.env.SMOKE_SHOTS) ? '--window-size=1942,1178' : '--window-size=960,600',
     ...(HEADED ? [] : ['--headless=new']),
     'about:blank',
   ];
@@ -164,6 +166,12 @@ async function main() {
     return r.result.value;
   }
 
+  async function capture(name) {
+    if (!process.env.SMOKE_SHOTS) return;
+    const shot = await ev('Page.captureScreenshot', {format: 'jpeg', quality: 92});
+    writeFileSync(join(tmpdir(), 'aplus-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
+  }
+
   console.log('[3/5] waiting for the game to boot');
   // 先问引擎，再等 controller：controller 的构造里就会用到引擎扩展，
   // 如果引擎是假的，它会在那儿抛，而那时 __aplus 还没挂上 —— 就查不到根因了。
@@ -182,10 +190,120 @@ async function main() {
   check('no errors during boot', problems.length === 0, problems.join(' | '));
 
   // 无头里 requestPointerLock 不可靠，所以直接解除暂停（指针锁本身是浏览器行为，不是游戏逻辑）。
-  await evaluate('window.__aplus.audio.unlock(); window.__aplus.paused = false; true;');
+  await evaluate('document.getElementById("gate-bar").style.display = "none"; window.__aplus.audio.unlock(); window.__aplus.paused = false; true;');
   await until('session running', () => evaluate('window.__aplus.session.phase === "running"'), 15000);
   check('session is running', true);
 
+  check('proctor is rigged', await evaluate('window.__aplus.teacher.root.getChildMeshes().some(m=>m.skeleton?.bones.length===11 && m.getTotalVertices()>1000)'));
+  check('class shares body and head geometry', await evaluate('(()=>{const s=window.__aplus.room.students; return s.length>10 && s[1].head.sourceMesh===s[0].head && s[1].body.sourceMesh===s[0].body})()'));
+  check('Blender desks instanced', await evaluate('window.__aplus.view.camera.getScene().getMeshByName("SchoolSet").thinInstanceCount>10'));
+
+  if (process.env.BENCH) {
+    const info = await cdp.send('SystemInfo.getInfo');
+    console.log('Graphics',info.gpu.auxAttributes?.glRenderer);
+    if(process.env.BENCH_MODE){
+      await evaluate("(()=>{const el=document.querySelector('#graphics');el.value="+JSON.stringify(process.env.BENCH_MODE)+";el.dispatchEvent(new Event('change'));return true;})()");
+    }
+    await sleep(1500);
+    if (process.env.BENCH_RUN) {
+      // Sample presented scene frames throughout a continuous look / phone / roll-call sequence.
+      const result=await evaluate(`(async()=>{
+        const g=window.__aplus,s=g.view.camera.getScene(),e=window.__engine, t=[];
+        const start=performance.now();
+        let step=-1, calls=0, turns=0;
+        g.select(0); g.flip(1); g.select(1);
+        const watch=s.onAfterRenderObservable.add(()=>{
+          const now=performance.now(), sec=(now-start)/1000;
+          t.push(now);
+          const k=Math.floor(sec);
+          if(k===step)return;
+          step=k;
+          if(k===0 && !g.session.rollCall?.active)return;
+          if(g.session.rollCall?.active){
+            g.session.breathingHeld=true;
+            if(g.phoneOut)g.togglePhone();
+            g.look(0,640);calls++;
+            return;
+          }
+          g.session.breathingHeld=false;
+          switch(k%9){
+            case 0: if(!g.phoneOut){g.look(0,-420);turns++} break;
+            case 1: g.look(300,0);break;
+            case 2: g.look(-600,0);break;
+            case 3: g.look(300,430);break;
+            case 5: if(!g.phoneOut)g.togglePhone();break;
+            case 7: if(g.phoneOut)g.togglePhone();break;
+          }
+        });
+        await new Promise(r=>setTimeout(r,36000));
+        s.onAfterRenderObservable.remove(watch);
+        const delays=t.slice(1).map((v,i)=>v-t[i]);
+        const worstAt=(t[delays.indexOf(Math.max(...delays))+1]-start)/1000;
+        delays.sort((a,b)=>a-b);
+        return {canvas:[e.getRenderWidth(),e.getRenderHeight()],renderer:e.name,
+          seconds:((t.at(-1)-t[0])/1000).toFixed(1),frames:t.length,turns,calls,
+          fps:+(1000*(t.length-1)/(t.at(-1)-t[0])).toFixed(1),
+          p95:+delays[Math.floor(delays.length*.95)]?.toFixed(2),
+          p99:+delays[Math.floor(delays.length*.99)]?.toFixed(2),
+          slow:delays.filter(v=>v>33.5).length, worstAt:worstAt.toFixed(2), worst:+delays.at(-1).toFixed(1)};
+      })()`);
+      console.log('run',JSON.stringify(result));
+      check('continuous session rendered',result.seconds>35 && result.turns>=2 && result.calls>0 && !problems.length,problems.join(','));
+      return;
+    }
+    const sample = async (name) => {
+      const result = await evaluate(`(async () => {
+        const g=window.__aplus, s=g.view.camera.getScene(), e=window.__engine, t=[];
+        const start=performance.now(),calls=e._drawCalls.current,frame=s.getFrameId();
+        const sampled=s.onAfterRenderObservable.add(()=>{
+          const ts=performance.now(); if(ts-start>550) t.push(ts);
+        });
+        while (performance.now()-start < 4200) {
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+        }
+        s.onAfterRenderObservable.remove(sampled);
+        const delays=t.slice(1).map((v,i)=>v-t[i]).sort((a,b)=>a-b);
+        return {canvas:[e.getRenderWidth(),e.getRenderHeight()], renderer:e.getGlInfo?.().renderer ?? e.name,
+          draw:Math.round((e._drawCalls.current-calls)/(s.getFrameId()-frame)), engineFrames:s.getFrameId()-frame, meshes:s.getActiveMeshes().length,
+          frames:t.length, fps:+(1000*(t.length-1)/(t.at(-1)-t[0])).toFixed(1),
+          p95:+delays[Math.floor(delays.length*.95)]?.toFixed(2), slow:delays.filter(v=>v>33.5).length};
+      })()`);
+      console.log(name,JSON.stringify(result));
+      await capture(name);
+    };
+    await sample('desk');
+    await evaluate('window.__aplus.look(0,-410); true');
+    await sample('hall');
+    await evaluate('window.__aplus.restartRun(4242);window.__aplus.togglePhone(); true;');
+    await sample('mobile');
+    await evaluate('window.__aplus.restartRun(4242);window.__aplus.view.setPhoneOut(false);window.__aplus.look(0,-405); true;');
+    if (process.env.PROFILE) {
+      await evaluate('window.__aplus.room.shadows.getShadowMap().refreshRate=0; true');
+      await sample('cached');
+      await evaluate('window.__aplus.room.glow.isEnabled=false; window.__aplus.view.pipeline.samples=1; true');
+      await sample('noMSAA');
+    }
+    check('benchmark clean', !problems.length, problems.join(','));
+    return;
+  }
+  for (const mode of ['fast','high','auto']) {
+    const pass = await evaluate(`(async()=>{
+      const el=document.getElementById('graphics');
+      el.value="${mode}";el.dispatchEvent(new Event('change'));
+      await new Promise(r=>setTimeout(r,200));
+      const g=window.__aplus, fx=g.view.pipeline;
+      return localStorage.getItem('night.graphics')===el.value && g.room.glow.isEnabled===(el.value!=='fast') &&
+        g.room.sun.shadowEnabled===(el.value!=='fast') && !!fx.grainEnabled===(el.value==='high');
+    })()`);
+    check('render preset '+mode,pass);
+  }
+  check('F3 toggles the frame counter',await evaluate(`(()=>{
+    const fps=document.getElementById('fps');
+    const key=()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'F3'}));
+    key(); const shown=!fps.hidden; key(); return shown && fps.hidden;
+  })()`));
+  await sleep(500);
+  await capture('paper');
   console.log('[4/5] driving the core loop');
   const before = await evaluate('(() => { const g = window.__aplus; return { code: g.session.phone.codeFor(0), balance: g.session.phone.balanceText, bars: g.session.phone.batteryBars }; })()');
   check('question code on the paper is 4 digits', /^\d{4}$/.test(before.code), before.code);
@@ -195,6 +313,7 @@ async function main() {
   check('space opened the phone', await evaluate('window.__aplus.phoneOut === true'));
   await evaluate(`(() => { const g = window.__aplus; g.pressPhone('1'); for (const d of ${JSON.stringify(before.code)}) g.pressPhone(d); g.pressPhone('ok'); return true; })()`);
   await until('the search bills the phone', async () => (await evaluate('window.__aplus.session.phone.balanceText')) !== before.balance, 12000);
+  await capture('phone');
   const after = await evaluate('window.__aplus.session.phone.balanceText');
   check('search connected and billed the phone', after === '2.70', `${before.balance} -> ${after}`);
   await evaluate('window.__aplus.togglePhone(); true;');
@@ -204,6 +323,52 @@ async function main() {
   await evaluate('window.__aplus.flip(1); window.__aplus.select(0); true;');
   const answered = await evaluate('window.__aplus.session.questions.filter((q) => q.selected >= 0).length');
   check('picked an answer', answered >= 1, answered + ' answered');
+  if (await evaluate('!!window.__aplus.session.rollCall')) {
+    await evaluate('window.__aplus.flip(1); window.__aplus.select(1); true;');
+    await until('roll call', () => evaluate('window.__aplus.session.rollCall.active'));
+    await sleep(1400);
+    await capture('ghost');
+    check('ghost model is visible', await evaluate('window.__aplus.view.camera.getScene().getTransformNodeByName("rollCall").getChildMeshes().some(m => m.isEnabled() && m.getTotalVertices() > 0)'));
+    await ev('Input.dispatchKeyEvent', {type: 'keyDown', key: 'f', code: 'KeyF'});
+    await until('survived roll call', () => evaluate('window.__aplus.session.rollCall.escaped === 1'), 10000);
+    await ev('Input.dispatchKeyEvent', {type: 'keyUp', key: 'f', code: 'KeyF'});
+    check('held breath avoids mark', await evaluate('window.__aplus.session.gaze.timesRecorded === 0'));
+    if (process.env.SMOKE_SHOTS) {
+      await evaluate('window.__aplus.look(0, -400); true;');
+      await sleep(800);
+      await capture('room');
+      // Controlled close-ups use the live rig, camera, and the same rush distance as the scare.
+      await evaluate(`(() => {
+        const g=window.__aplus;
+        g.saved=g.update; g.update=()=>{};
+        const c=g.view.camera;
+        c.rotation.set(0,Math.PI,0); c.fov=1.12;
+        for(let i=0;i<50;i++)g.room.update(.06,{wallClockMinutes:0,lights:1,stare:1,eye:c.position});
+        return true;
+      })()`);
+      await sleep(230);
+      await capture('stare');
+      await evaluate(`(()=>{
+        const g=window.__aplus;
+        Object.assign(g.pose,{x:0,y:0,z:-.73,bodyYaw:.29,lookYaw:.29,lookPitch:.13,lean:0,reading:true,speed:.48,rage:0});
+        const c=g.view.camera; g.savedPosition=c.position.clone(); c.position.set(0,1.24,1.7);
+        g.teacher.update(.12,g.pose,true); return true;
+      })()`);
+      await sleep(220); await capture('patrol');
+      await evaluate('window.__aplus.view.camera.position.copyFrom(window.__aplus.savedPosition); true;');
+      for (const [name,rage,distance] of [['teacher',0,.68],['rage',1,.22]]) {
+        await evaluate(`(() => {
+          const g=window.__aplus, c=g.view.camera;
+          Object.assign(g.pose,{x:0,y:0,z:0,bodyYaw:0,lookYaw:0,lookPitch:0,lean:${rage}*.45,reading:false,speed:0,rage:${rage}});
+          g.teacher.update(0,g.pose,true);
+          const target=c.position.clone();target.z-=${distance};g.teacher.placeFaceAt(target);return true;
+        })()`);
+        await sleep(300);
+        await capture(name);
+      }
+      await evaluate('window.__aplus.update=window.__aplus.saved; true');
+    }
+  }
   // 实测就是这样：新一轮刚建好还没 tick，phase 还是 not_started，于是 submit() 什么都不做
   // （它只认 running），看着像「交卷坏了」。
   await evaluate('window.__aplus.restartRun(4242); true;');
@@ -228,6 +393,42 @@ async function main() {
   // deaths === 0 是「交上去的」而不是「被抓死的」的证据 —— 死亡那条路也会让这一轮结束。
   check('holding Enter 1.1s submits and ends the round', settled && submitState.deaths === 0, `${sawSubmitted ? 'saw the submitted phase - ' : ''}${JSON.stringify(submitState)}`);
 
+  if (await evaluate('!!window.__aplus.session.rollCall')) {
+    const endingIs = (ending) => evaluate('document.getElementById("verdict").textContent === window.__aplus.table.get("ui.ending.' + ending + '")');
+    check('blank submission leads to repeat', await endingIs('repeat'));
+    check('Tripo H2.5 desk clock loaded', await evaluate('window.__aplus.view.camera.getScene().getTransformNodeByName("deskClock").getChildMeshes().some(m => m.name === "TwinBellH25" && m.getTotalVertices() > 0)'));
+    const escaped = await evaluate(`(() => {
+      const g = window.__aplus;
+      g.restartRun(4242);
+      g.paused = false;
+      for (let i = 0; i < 6; i++) {
+        g.select(g.session.questions[i].correctIndex);
+        g.flip(1);
+        g.update(.05);
+        if (g.session.rollCall.active) {
+          g.session.breathingHeld = true;
+          for (let j = 0; j < 20; j++) g.update(.1);
+          g.session.breathingHeld = false;
+        }
+      }
+      g.setSubmitHeld(true);
+      for (let i = 0; i < 13; i++) g.update(.1);
+      return g.runComplete && g.session.score === 6 && g.session.rollCall.escaped === 2;
+    })()`);
+    await until('ending screen', () => evaluate('window.__aplus.paused'), 5000);
+    check('six correct answers lead to escape', escaped && await endingIs('escape'));
+    await capture('escape');
+    const retry = await evaluate(`(() => {
+      const g = window.__aplus;
+      g.restartRun(4242);
+      g.paused = false;
+      for (let i = 0; i < 9; i++) {g.select(0); g.flip(1);}
+      for (let i = 0; i < 360 && g.run.attempt === 1; i++) g.update(.1);
+      return !g.runComplete && g.run.totalDeaths === 1 && g.run.attempt === 2 &&
+        g.run.year < g.run.startYear && g.session.gaze.timesRecorded === 0;
+    })()`);
+    check('missing three calls restarts the exam in an earlier year', retry);
+  }
   const fps = await evaluate('window.__aplus.view.camera.getScene().getEngine().getFps()');
   check('render loop is running', fps > 0, fps.toFixed(1) + ' fps');
 

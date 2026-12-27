@@ -78,7 +78,10 @@ export class PaperView {
     ctx.strokeStyle = '#4a463c';
     ctx.lineWidth = 4;
     ctx.stroke();
-    ctx.fillStyle = '#1b1b1b';
+    ctx.strokeStyle = '#6c675855';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(46, 48, PAPER_TEX_W - 92, PAPER_TEX_H - 96);
+    ctx.fillStyle = '#171514';
     ctx.font = 'bold 46px ' + FONT_FAMILY;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -128,9 +131,27 @@ export class PaperView {
     this.draw(session);
   }
 
+  private pending: ExamSession | null = null;
+
+  // Coalesce rapid wheel/keyboard actions into one texture upload per frame.
   draw(session: ExamSession): void {
+    if (!this.pending) {
+      this.mesh.getScene().onBeforeRenderObservable.addOnce(() => {
+        const latest = this.pending!;
+        this.pending = null;
+        this.paint(latest);
+      });
+    }
+    this.pending = session;
+  }
+
+  private paint(session: ExamSession): void {
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    ctx.fillStyle = '#f2efe6';
+    const shade = ctx.createLinearGradient(0, 0, PAPER_TEX_W, PAPER_TEX_H);
+    shade.addColorStop(0, '#d8cfaf');
+    shade.addColorStop(0.43, '#eee6d0');
+    shade.addColorStop(1, '#e0d8be');
+    ctx.fillStyle = shade;
     ctx.fillRect(0, 0, PAPER_TEX_W, PAPER_TEX_H);
     ctx.fillStyle = '#1b1b1b';
     ctx.textAlign = 'center';
@@ -155,27 +176,34 @@ export class PaperView {
     const code = session.phone ? session.phone.codeFor(this.current) : '';
     if (code) {
       ctx.textAlign = 'right';
-      ctx.font = 'bold 32px ' + FONT_FAMILY;
+      ctx.font = 'bold 42px ' + FONT_FAMILY;
       const label = formatTemplate(t('paper.question.code_fmt'), code);
       const w = ctx.measureText(label).width;
       ctx.strokeStyle = '#1b1b1b';
       ctx.lineWidth = 3;
-      ctx.strokeRect(PAPER_TEX_W - 110 - w, top + 188, w + 40, 48);
-      ctx.fillText(label, PAPER_TEX_W - 90, top + 224);
+      ctx.strokeRect(PAPER_TEX_W - 110 - w, top + 188, w + 40, 64);
+      ctx.fillText(label, PAPER_TEX_W - 90, top + 237);
     }
 
     ctx.textAlign = 'left';
-    ctx.font = '38px ' + FONT_FAMILY;
-    let y = wrap(ctx, (this.current + 1) + '. ' + t(q.qId), 90, top + QUESTION_OFFSET_PX, PAPER_TEX_W - 180, 56);
-    y += 50;
+    ctx.font = '46px ' + FONT_FAMILY;
+    let y = wrap(ctx, (this.current + 1) + '. ' + t(q.qId), 90, top + QUESTION_OFFSET_PX, PAPER_TEX_W - 180, 60);
+    y += 32;
+    ctx.font = '43px ' + FONT_FAMILY;
     q.choices.forEach((choice, i) => {
+      ctx.fillStyle = q.selected === i ? '#951911' : '#171514';
       const mark = q.selected === i ? '\u25A0 ' : '\u25A1 ';
       y = wrap(ctx, mark + String.fromCharCode(65 + i) + '. ' + choice, 120, y, PAPER_TEX_W - 220, 54) + 30;
     });
 
-    ctx.textAlign = 'center';
-    ctx.font = '30px ' + FONT_FAMILY;
-    ctx.fillText((this.current + 1) + ' / ' + session.questions.length, PAPER_TEX_W / 2, bottom);
+    ctx.fillStyle = '#86160e';
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 42px ' + FONT_FAMILY;
+    ctx.fillText(this.table.get('ui.menu.marks') + '  ' + session.gaze.timesRecorded + ' / 3', 90, bottom);
+    ctx.fillStyle = '#171514';
+    ctx.textAlign = 'right';
+    ctx.font = '38px ' + FONT_FAMILY;
+    ctx.fillText((this.current + 1) + ' / ' + session.questions.length, PAPER_TEX_W - 90, bottom);
     this.texture.update();
   }
 }

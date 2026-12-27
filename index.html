@@ -10,11 +10,27 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <output id="fps" hidden></output>
     <div id="flash"></div>
-    <div id="gate-bar">
-      <button id="gate" type="button"></button>
-      <button id="gate-help" type="button"></button>
-    </div>
+    <main id="gate-bar">
+      <header><span id="school"></span><div class="preferences"><label><span id="quality-label"></span> <select id="graphics"></select></label><span id="candidate"></span></div></header>
+      <section>
+        <div id="identity">
+          <div id="grade" aria-label="A+">A<svg aria-hidden="true" viewBox="0 0 200 200" fill="none">
+            <path d="M159 22Q113 0 49 55C-10 107 15 177 86 180C146 182 208 114 176 62Q148 16 83 32" stroke="currentColor" stroke-width="2.2"/>
+            <path d="M28 157C-12 85 104 -12 170 45C194 70 186 134 130 163Q80 192 34 167" stroke="currentColor" stroke-width="1.2"/>
+            <path d="M105 51L114 48L107 92L151 81L147 91L104 103L91 148L85 145L92 106L50 115L53 105L95 94Z" fill="currentColor"/>
+          </svg></div>
+          <h1 id="subtitle"></h1>
+        </div>
+        <h2 id="verdict"></h2>
+        <p id="story"></p>
+        <div id="marks"></div>
+        <nav><button id="gate" type="button" disabled>···</button>
+        <button id="gate-help" type="button" disabled></button></nav>
+      </section>
+      <footer><span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17v-5a9 9 0 1 1 18 0v5M3 13h4v8H5q-2 0-2-2zM21 13h-4v8h2q2 0 2-2z"/></svg><span id="headphones"></span></span><span id="warning"></span></footer>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

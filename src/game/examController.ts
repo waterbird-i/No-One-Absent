@@ -4,6 +4,7 @@ import {
   PhoneEventKind, RunState, RunTransition, SessionConfig, SessionEvents, SessionPhase, TickResult, yawTo,
   type DeathPresentation, type GameData, type PhoneKey, type StringTable,
 } from '../core';
+import { RollCallView } from './rollCallView';
 import { AnomalyView } from './anomalyView';
 import { AudioDirector } from './audio';
 import { idleTeacherPose, TeacherModel } from './characters';
@@ -45,6 +46,7 @@ export class ExamController {
   run: RunState;
   session: ExamSession;
   readonly view: PlayerView;
+  readonly haunting: RollCallView;
   readonly paper: PaperView;
   readonly phone: PhoneView;
   readonly anomaly: AnomalyView;
@@ -67,7 +69,9 @@ export class ExamController {
   private flashLevel = 0;
   private flashColor = '#ffffff';
   private captionLeft = 0;
+  private hitDelay = 0;
   private wasPhoneOut = false;
+  private fallbackHint = '';
   private readonly pose = idleTeacherPose();
   private readonly face = new Vector3();
 
@@ -81,21 +85,24 @@ export class ExamController {
     seed: number,
   ) {
     this.view = new PlayerView(scene, room.eye);
+    this.haunting = new RollCallView(scene, this.view.camera);
     this.paper = new PaperView(scene, room.desk, table);
     this.phone = new PhoneView(scene, this.view.camera, table);
     this.anomaly = new AnomalyView(scene, room.anomalySpots, room.eye);
     this.teacher = new TeacherModel(scene);
-    for (const m of this.teacher.meshes) {
-      m.receiveShadows = true;
-      room.addCaster(m);
-    }
-    for (const m of this.teacher.glowMeshes) room.glow.addIncludedOnlyMesh(m);
+    room.glow.addIncludedOnlyMesh(this.teacher.pupils);
     this.run = new RunState(seed);
     this.session = this.beginSession();
   }
 
   private beginSession(): ExamSession {
-    const s = new ExamSession(this.data, this.table, this.run, InvigilatorProfile.patrol(), new SessionConfig(), new DeathCurve(), this.room.layout);
+    this.haunting.hide();
+    this.captionLeft = 0;
+    this.caption.style.opacity = '0';
+    this.submitHeld = false;
+    const config = new SessionConfig();
+    config.rollCalls = true;
+    const s = new ExamSession(this.data, this.table, this.run, InvigilatorProfile.patrol(), config, new DeathCurve(), this.room.layout);
     s.begin();
     this.session = s;
     this.anomaly.reseed(this.run.roundSeed);
@@ -179,6 +186,10 @@ export class ExamController {
     if (this.interactive && this.session.gaze.state === GazeState.Paper) this.paper.flip(delta, this.session);
   }
 
+  notify(message: string): void {
+    this.fallbackHint = message;
+  }
+
   /** Enter 按下 / 松开：按满 SUBMIT_HOLD_SECONDS 才交卷。 */
   setSubmitHeld(held: boolean): void {
     this.submitHeld = held;
@@ -212,7 +223,7 @@ export class ExamController {
     const aim = this.anomaly.spot !== null && this.view.isAimingAt(this.anomaly.spot, STARE_TOLERANCE_DEG);
     s.gaze.setAimingAtAnomaly(s.gaze.state === GazeState.LookingAround && aim);
 
-    const canSubmit = this.submitHeld && this.interactive && s.gaze.state === GazeState.Paper;
+    const canSubmit = !s.rollCall.active && this.submitHeld && this.interactive && s.gaze.state === GazeState.Paper;
     this.submitHold = canSubmit ? this.submitHold + dt : Math.max(0, this.submitHold - dt * 3);
     if (this.submitHold >= SUBMIT_HOLD_SECONDS) {
       this.submitHold = 0;
@@ -223,6 +234,8 @@ export class ExamController {
     this.events.clear();
     s.tick(dt, this.events);
     this.handleEvents();
+    if (s.inputLocked) this.haunting.hide();
+    else this.haunting.update(dt, s.rollCall, this.events.call === 'marked');
     this.updateCatch(dt);
     this.present(dt);
 
@@ -233,7 +246,7 @@ export class ExamController {
   private centerCursor(): void {
     const canvas = this.scene.getEngine().getRenderingCanvas();
     this.cursor.x = (canvas?.clientWidth ?? 0) / 2;
-    this.cursor.y = (canvas?.clientHeight ?? 0) * 0.79;
+    this.cursor.y = (canvas?.clientHeight ?? 0) * 0.67;
   }
 
   private handleEvents(): void {
@@ -296,11 +309,27 @@ export class ExamController {
     for (const cue of e.broadcasts) {
       const text = formatTemplate(this.table.get(cue.key), cue.arg);
       this.audio.broadcast(text);
-      this.caption.textContent = text;
+      this.caption.textContent = this.fallbackHint || text;
+      this.fallbackHint = '';
       this.captionLeft = CAPTION_SECONDS;
+    }
+    if (e.call === 'knock') {
+      this.room.ringAlarm();
+      this.audio.knock(this.room.desk.x, this.room.desk.z);
+      this.view.kick(0.35, 0.18, 0.4);
+    }
+    if (e.call === 'marked') {
+      this.audio.sting(0.65);
+      this.view.kick(0.75, 0.6, 1);
+    }
+    if (e.call === 'safe') this.audio.whoosh();
+    if (e.call === 'safe' || e.call === 'marked') {
+      this.caption.textContent = this.table.get('ui.call.' + e.call);
+      this.captionLeft = 2.5;
     }
     // 记名：她在记录本上写你的名字 —— 一阵笔尖声，画面边缘红一下。
     if (e.gaze.includes(TickResult.Recorded)) {
+      this.paper.draw(this.session);
       this.audio.pen();
       this.pulse('#8a0000', 0.3);
     }
@@ -406,11 +435,12 @@ export class ExamController {
 
     this.flicker = Math.max(0, this.flicker - dt);
     const anomaly = s.gaze.activeGaze === GazeKind.Anomaly;
-    const lights = this.lights * (anomaly && Math.random() < 0.08 ? 0.6 : 1);
+    const calling = s.rollCall.active && !s.inputLocked;
+    const lights = this.lights * (calling ? 0.45 - s.rollCall.danger * 0.3 : 1) * (anomaly && Math.random() < 0.08 ? 0.6 : 1);
     this.room.update(dt, {
       wallClockMinutes: s.clock.wallClockMinutes(s.context.clockOffset),
       lights,
-      stare: close ? 1 : 0,
+      stare: close || calling ? 1 : 0,
       eye,
     });
 
@@ -423,7 +453,14 @@ export class ExamController {
     this.anomaly.update(dt, s.gaze);
 
     const out = this.phoneOut;
-    this.hoverKey = out ? this.phone.keyAt(this.scene, this.cursor.x, this.cursor.y) : null;
+    this.hitDelay -= dt;
+    if (!out) {
+      this.hoverKey = null;
+      this.hitDelay = 0;
+    } else if (this.hitDelay <= 0) {
+      this.hoverKey = this.phone.keyAt(this.scene, this.cursor.x, this.cursor.y);
+      this.hitDelay = 1 / 45;
+    }
     this.phone.update(dt, s, out, this.hoverKey);
 
     const pressure = watched && s.gaze.state !== GazeState.Paper ? 0.35 : 0;
@@ -431,13 +468,21 @@ export class ExamController {
       listener: this.view.camera.position,
       forward: this.view.forward(),
       up: this.view.up(),
-      heartbeat: Math.min(1, suspicion * 1.2 + pressure + rage),
+      heartbeat: Math.min(1, (calling ? 0.75 : 0) + suspicion * 1.2 + pressure + rage),
       breath: s.gaze.exposure,
       anomaly,
       lights,
       rage,
     });
     this.presentOverlay(dt);
+    if (calling) {
+      const hint = out ? 'phone' : s.gaze.state !== GazeState.Paper ? 'look' : 'hold';
+      const count = Math.floor(s.rollCall.breath * 10);
+      this.caption.textContent = this.table.get('ui.call.' + hint) +
+        (hint === 'hold' ? '  ' + '|'.repeat(count) + '·'.repeat(10 - count) : '');
+      this.caption.style.opacity = '1';
+      this.captionLeft = 0;
+    }
   }
 
   private presentOverlay(dt: number): void {
@@ -452,6 +497,8 @@ export class ExamController {
 
   private startDeath(p: DeathPresentation): void {
     this.death = { presentation: p, elapsed: 0, duration: Math.max(1.6, p.leadInSilenceSeconds + p.postDeathDwellSeconds + 1.2), stung: false };
+    this.haunting.hide();
+    this.caption.style.opacity = '0';
     this.audio.silence(p.leadInSilenceSeconds);
     this.caught = null;
     this.view.forceLook(null);

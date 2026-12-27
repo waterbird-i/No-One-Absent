@@ -21,44 +21,6 @@ html, body {
   background: #fff;
 }
 
-/* 开始 / 暂停时露出来的那一小撮按钮；锁了鼠标就整个收起来 */
-#gate-bar {
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-}
-
-#gate {
-  padding: 14px 36px;
-  font: 22px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  letter-spacing: 0.3em;
-  color: #ddd;
-  background: rgba(0, 0, 0, 0.6);
-  border: 1px solid #555;
-  cursor: pointer;
-}
-
-/* 教学那一屏的入口。它只在这里、在暂停时出现，游玩过程中不会冒出来 */
-#gate-help {
-  padding: 7px 20px;
-  font: 14px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  letter-spacing: 0.2em;
-  color: #9a9a9a;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid #444;
-  cursor: pointer;
-}
-
-#gate-help:hover {
-  color: #eee;
-  border-color: #888;
-}
-
 /* 开发用的状态面板：默认关着，按 ` 才出来（见 debugOverlay.ts） */
 #debug {
   position: fixed;
