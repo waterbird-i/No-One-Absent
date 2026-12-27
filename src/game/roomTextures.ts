@@ -1,5 +1,6 @@
 import { DynamicTexture, Texture, type Scene } from '../babylon';
 import { DeterministicRng, type ClassroomLayout, type StringTable } from '../core';
+import { MOON_DROP, MOON_SKEW } from './curtains';
 
 /**
  * 教室里所有「画出来」的东西：水磨石地面、黑板粉笔字、考场规则、黑板报、钟面、窗外。
@@ -12,24 +13,114 @@ function ctxOf(t: DynamicTexture): CanvasRenderingContext2D {
   return t.getContext() as CanvasRenderingContext2D;
 }
 
+// Bake mottling at multiple scales, from broad damp patches to small pits.
+export function patina(g: CanvasRenderingContext2D, w: number, h: number, rng: DeterministicRng, opacity: number) {
+  const noise = document.createElement('canvas');
+  noise.width = noise.height = 256;
+  const c = noise.getContext('2d')!;
+  const pixels = c.createImageData(256,256);
+  for (let i=0; i<pixels.data.length; i+=4) {
+    const value = rng.next(256);
+    pixels.data[i] = pixels.data[i+1] = pixels.data[i+2] = value;
+    pixels.data[i+3] = 255;
+  }
+  c.putImageData(pixels,0,0);
+  g.save();
+  g.globalCompositeOperation='overlay';
+  for (const size of [23,61,114,230]) {
+    g.globalAlpha=opacity*.43;
+    g.drawImage(noise,5,9,size*w/Math.max(w,h),size*h/Math.max(w,h),0,0,w,h);
+  }
+  g.restore();
+}
+
+function grain(g:CanvasRenderingContext2D, rng:DeterministicRng, width:number, height:number, count:number) {
+  for (let i=0;i<count;i++) {
+    const x=rng.next(width+240)-240, y=rng.next(height);
+    g.lineWidth=.4 + rng.nextFloat()**4*2.5;
+    g.strokeStyle=i%3?'#180e0630':'#fff2c42d';
+    g.beginPath();
+    g.moveTo(x,y);
+    const run=25+rng.next(560);
+    g.bezierCurveTo(x+run*.4,y+5*Math.sin(.06*y),x+run*.6,y-6*Math.sin(.032*y),x+run,y+5*Math.sin(.03*y));
+    g.stroke();
+  }
+}
+
+export function furnitureGrain(scene:Scene) {
+  const t=new DynamicTexture('tex.grain',512,scene,true);
+  const g=ctxOf(t);
+  const r=new DeterministicRng(601);
+  g.fillStyle='#c8c7ba';
+  g.fillRect(0,0,512,512);
+  patina(g,512,512,r,.58);
+  grain(g,r,512,512,1650);
+  g.fillStyle='#37241572';
+  for(let k=0;k<1200;k++)g.fillRect(r.next(512),r.next(512),1+r.next(4),.8+r.nextFloat());
+  // Old varnish has fine breaks perpendicular to the wood grain.
+  for(let i=0;i<290;i++){
+    const x=r.next(512),y=r.next(512);
+    g.strokeStyle=i%3 ? '#160b0560' : '#ffeccc93';
+    g.lineWidth=.55+r.nextFloat()*.95;
+    g.beginPath();g.moveTo(x,y);g.lineTo(x+r.next(61)-30,y+r.next(26)-13);g.stroke();
+  }
+  t.update();
+  return t;
+}
+
 export function wornDesk(scene: Scene): DynamicTexture {
   const t = new DynamicTexture('tex.desk', {width: 1200, height: 840}, scene, true);
   const g = ctxOf(t);
   const rng = new DeterministicRng(713);
   const base = g.createRadialGradient(600, 460, 140, 600, 420, 750);
-  base.addColorStop(0, '#bd926f');
-  base.addColorStop(1, '#715035');
+  base.addColorStop(0, '#926047');
+  base.addColorStop(.7, '#815037');
+  base.addColorStop(1, '#412717');
   g.fillStyle = base;
   g.fillRect(0, 0, 1200, 840);
-  for (let i = 0; i < 3300; i++) {
-    const x = rng.next(1300) - 100;
-    const y = rng.next(840);
-    g.strokeStyle = i % 3 ? '#34170529' : '#fee1bd38';
-    g.lineWidth = 0.6 + rng.nextFloat() * 2;
+  patina(g,1200,840,rng,.63);
+  grain(g,rng,1200,840,4000);
+  for(let i=0;i<5;i++){
+    const x=rng.next(1200), y=rng.next(840);
+    for(let j=0;j<25;j++){
+      g.beginPath();
+      g.strokeStyle=j%3 ? '#100b091f' : '#d4995733';
+      g.lineWidth=.5+rng.nextFloat()*2;
+      g.ellipse(x,y,25+j*6,.42*(7+j*3),.04,0,Math.PI*2);
+      g.stroke();
+    }
+  }
+  // The pale wood under the dark finish is only visible in thin chips
+  // along the lips of the slab, strongest at the two corners nearest you.
+  for(let i=0;i<270;i++){
+    const side=i%4, near=side===0;
+    const depth=rng.nextFloat()**4*(near ? 30 : 17);
+    const x=side===1 ? depth : side===3 ? 1200-depth : rng.next(1200);
+    const y=side===2 ? depth : near ? 840-depth : rng.next(840);
+    const w=1+rng.nextFloat()*10, h=.8+rng.nextFloat()*4;
+    g.fillStyle='#170c07bd';
+    g.fillRect(x-1,y-1,w+1,h+1);
+    g.fillStyle=i%3 ? '#d1b689b0' : '#eedbb3cb';
+    g.fillRect(x,y,w,h);
+  }
+  // Chipped varnish clusters at corners where sleeves and schoolbags rub.
+  for (let i=0; i<250; i++) {
+    const x=rng.next(1200), y=rng.next(840);
+    const border=Math.min(x,1200-x,y,840-y);
+    if (border>45 && i%9) continue;
+    for (let j=0; j<30; j++){
+      const u=x+rng.next(65)-32, v=y+rng.next(27)-13;
+      g.fillStyle=j%4?'#e3b97b59':'#30171062';
+      g.fillRect(u,v,1+rng.next(12),1+rng.next(6));
+    }
+  }
+  for(let k=0;k<170;k++) {
+    const x=rng.next(1200), y=rng.next(840);
+    g.lineWidth=.4+rng.nextFloat()*1.4;
+    g.strokeStyle=k%2?'#d8bc8e9b':'#2c190fa6';
     g.beginPath();
-    g.moveTo(x, y);
-    if (i % 13) g.quadraticCurveTo(x + 110, y - 2, x + rng.next(510), y + rng.next(7) - 3);
-    else g.lineTo(x + rng.next(124) - 60, y + rng.next(98) - 50);
+    g.moveTo(x,y);
+    g.lineTo(x+rng.next(160)-80,y+rng.next(96)-48);
     g.stroke();
   }
   g.lineWidth = 5;
@@ -83,15 +174,27 @@ export function wornDesk(scene: Scene): DynamicTexture {
   g.fillRect(-136,-136,272,272);
   g.restore();
   const light = g.createLinearGradient(0, 0, 1200, 580);
-  light.addColorStop(0, '#18283791');
-  light.addColorStop(.4, '#ddab6c00');
-  light.addColorStop(.72, '#ffe3ae3a');
-  light.addColorStop(.73, '#141c221d');
-  light.addColorStop(.75, '#141c2220');
-  light.addColorStop(.76, '#ffe3ae42');
-  light.addColorStop(1, '#20242872');
+  light.addColorStop(0, '#b8e6db62');
+  light.addColorStop(.22, '#9edece61');
+  light.addColorStop(.25, '#061a2440');
+  light.addColorStop(.33, '#11262826');
+  light.addColorStop(.36, '#b0d8d14c');
+  light.addColorStop(.55, '#a2d5ce10');
+  light.addColorStop(1, '#151e2698');
   g.fillStyle = light;
   g.fillRect(0,0,1200,840);
+  // Broken reflection of the panes over polished patches and rubbed edges.
+  g.save();
+  g.globalCompositeOperation='screen';
+  for (let i=0; i<490; i++) {
+    const x=rng.next(1200), y=rng.next(840);
+    const v=(x*1200+y*580)/(1200**2+580**2);
+    if ((v>.22 && v<.36) || v>.45) continue;
+    const length=10+rng.nextFloat()**3*107;
+    g.fillStyle=i%5 ? '#abf4eb16' : '#d0f6e937';
+    g.fillRect(x-length/2,y,length,1+rng.nextFloat()*2);
+  }
+  g.restore();
   // Rust residue and three fading drag marks on the right-hand edge.
   for(let j=0;j<3;j++){
     const x=913+j*19;
@@ -130,25 +233,33 @@ export function terrazzoTexture(scene: Scene, layout: ClassroomLayout): DynamicT
   const tile = document.createElement('canvas');
   tile.width = tile.height = Math.round(1.2 * pixels);
   const b = tile.getContext('2d')!;
-  b.fillStyle = '#a9a596';
+  b.fillStyle = '#68706c';
   b.fillRect(0, 0, tile.width, tile.height);
-  const chips = ['#847f72', '#d0cabc', '#6a645e', '#b7ad9c', '#bab6ac', '#6f8a86'];
+  const chips = ['#343d38', '#b2b8a9', '#2a3532', '#877b6f', '#8b9f97', '#5c7773'];
   for (let i = 0; i < 3000; i++) {
     b.fillStyle = chips[rng.next(chips.length)]!;
     b.fillRect(rng.next(tile.width), rng.next(tile.height), 0.5 + rng.nextFloat() * 1.1, 0.7);
   }
   for (const p of [0, tile.width / 2]) {
-    b.fillStyle = '#4d514ae6';
+    b.fillStyle = '#101f1ce6';
     b.fillRect(p, 0, 1, tile.height);
     b.fillRect(0, p, tile.width, 1);
-    b.fillStyle = '#e5ddd399';
+    b.fillStyle = '#e5ddd34a';
     b.fillRect(p + 1, 0, 1, tile.height);
     b.fillRect(0, p + 1, tile.width, 1);
   }
   g.fillStyle = g.createPattern(tile, 'repeat')!;
   g.fillRect(0, 0, W, H);
+  patina(g,W,H,rng,.43);
   g.save();
   g.setTransform(pixels, 0, 0, -pixels, W / 2, H / 2);
+  const bounce=g.createLinearGradient(-4,0,4,0);
+  bounce.addColorStop(0,'#020b12ca');
+  bounce.addColorStop(.45,'#1115145c');
+  bounce.addColorStop(.79,'#bfece725');
+  bounce.addColorStop(1,'#81bbb95e');
+  g.fillStyle=bounce;
+  g.fillRect(-4,-4.5,8,9);
   const halo = (x:number, z:number, width:number, depth:number, color:string) => {
     g.save();
     g.translate(x,z);
@@ -160,25 +271,40 @@ export function terrazzoTexture(scene: Scene, layout: ClassroomLayout): DynamicT
     g.fillRect(-1,-1,2,2);
     g.restore();
   };
-  // Cold moonlight through the mullions. Use the light's horizontal slope.
+  // Project each opening from the actual wall height to the terrazzo.
+  // A soft outer skirt preserves the slashes of moonlight in fast mode.
   g.save();
-  g.transform(1,-.54,0,1,0,2.16);
+  const frameX=4.06;
+  const bars=[.94,1.32,1.68,2.02,2.28,2.46];
+  g.transform(1,-MOON_SKEW,0,1,0,frameX*MOON_SKEW);
   for(const z of [-2.6,0,2.6]){
-    const light = g.createLinearGradient(1.3,0,3.45,0);
-    light.addColorStop(0,'#a6e1ed00');
-    light.addColorStop(.26,'#b4f2fa88');
-    light.addColorStop(.86,'#d3faffaf');
-    light.addColorStop(1,'#b4f2fa00');
-    g.fillStyle=light;
-    for(let j=0;j<4;j++) for(let k=0;k<4;k++) {
-      g.fillRect(1.35+j*.52,z-.88+k*.45,.48,.414);
+    const light = g.createLinearGradient(-2.2,0,2,0);
+    light.addColorStop(0,'#7cc7c29b');
+    light.addColorStop(.5,'#c6fff4ec');
+    light.addColorStop(1,'#bcfff1d9');
+    halo(-.2,z,3.25,1.83,'#87d7cc45');
+    for(let j=1;j<bars.length;j++) for(let k=0;k<4;k++) {
+      const left=frameX-(bars[j]-.016)/MOON_DROP;
+      const width=(bars[j]-bars[j-1]-.032)/MOON_DROP;
+      const top=z-.875+k*.45;
+      g.fillStyle='#b4f6e838';
+      g.fillRect(left-.024,top-.014,width+.048,.43);
+      g.fillStyle=light;
+      g.fillRect(left,top,width,.402);
     }
   }
   g.restore();
+  // Subtle wear and light reflected back up the aisle from the wet sill.
+  for(const z of [-2.6,0,2.6]) halo(2.87,z+.21,1.63,1.04,'#a4cfc95f');
+  for(let i=0;i<760;i++){
+    const x=4*rng.nextFloat()-.55, z=rng.nextFloat()*8.8-4.4;
+    g.fillStyle=i%3 ? '#cbf9e51a' : '#062d3344';
+    g.fillRect(x,z,.038+.41*rng.nextFloat()**3,.003+.008*rng.nextFloat());
+  }
   for (const x of [-4,4]) halo(x,0,.99,9,'#01171bda');
   for (const z of [-4.5,4.5]) halo(0,z,8,.95,'#021417e6');
-  halo(-3.8,-3.7,2.5,.82,'#e35132f2');
-  halo(-3.8,-3.7,1.45,.28,'#ffbb82cf');
+  halo(-3.8,-3.7,2.5,.82,'#74b6a458');
+  halo(-3.8,-3.7,1.45,.28,'#b9deca62');
   for (const z of layout.rows) for (const x of layout.cols) {
     halo(x,z+.18,.79,.97,'#080c109d');
     halo(x,z+.04,.52,.45,'#080c1068');
@@ -203,6 +329,7 @@ export function terrazzoTexture(scene: Scene, layout: ClassroomLayout): DynamicT
     g.restore();
   }
   g.restore();
+  patina(g,W,H,rng,.22);
   t.update();
   t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   t.anisotropicFilteringLevel = 4;
@@ -229,8 +356,9 @@ export function drawBlackboard(t: DynamicTexture, title: string, header: string)
   const g = ctxOf(t);
   const { width: W, height: H } = t.getSize();
   const rng = new DeterministicRng(5);
-  g.fillStyle = '#26493b';
+  g.fillStyle = '#19352f';
   g.fillRect(0, 0, W, H);
+  patina(g,W,H,rng,.36);
   // 上节课没擦干净的粉笔灰。
   for (let i = 0; i < 30; i++) {
     g.fillStyle = 'rgba(230, 240, 230, ' + (0.02 + rng.nextFloat() * 0.045).toFixed(3) + ')';
@@ -248,9 +376,9 @@ export function drawBlackboard(t: DynamicTexture, title: string, header: string)
     g.strokeStyle='rgba(220,230,202,.25)';
     g.beginPath();g.arc(W*.885,H*.47,112+i*8,0,Math.PI*1.96);g.stroke();
   }
-  chalk(g, title, W / 2, H * 0.36, 'bold 150px ' + SANS, '#f3f3ea', rng);
-  chalk(g, header, W / 2, H * 0.7, '92px ' + SANS, '#f6e27f', rng);
-  g.strokeStyle = 'rgba(243, 243, 234, 0.5)';
+  chalk(g, title, W / 2, H * 0.36, '125px ' + HAND, '#f3f3ea', rng);
+  chalk(g, header, W / 2, H * 0.7, '82px ' + HAND, '#f6e27f', rng);
+  g.strokeStyle = 'rgba(223, 231, 209, 0.26)';
   g.lineWidth = 6;
   g.beginPath();
   g.moveTo(W * 0.3, H * 0.52);
@@ -382,6 +510,17 @@ export function drawBoardNewspaper(t: DynamicTexture): void {
     g.arc(x, y, 7, 0, Math.PI * 2);
     g.fill();
   }
+  // Old, repeatedly wiped chalk. Keep its colour behind the teacher subdued.
+  g.fillStyle='#12221fea';
+  g.fillRect(0,0,W,H);
+  for(let i=0;i<140;i++){
+    g.strokeStyle=i%5 ? '#82ad940e' : '#c1cfbc12';
+    g.lineWidth=4+rng.next(26);
+    g.beginPath();
+    g.arc(rng.next(W),rng.next(H),45+rng.next(230),-.85,.92);
+    g.stroke();
+  }
+  patina(g,W,H,rng,.62);
   t.update();
 }
 
@@ -414,60 +553,73 @@ export function drawClockFace(t: DynamicTexture): void {
   t.update();
 }
 
-/** 窗外：夏天的天、对面那栋教学楼、一排樟树。画在一张远处的板子上，自发光。 */
+/** 窗外夜景与树枝剪影。 */
 export function drawSky(t: DynamicTexture): void {
   const g = ctxOf(t);
   const { width: W, height: H } = t.getSize();
+  // The central 36 m of the 54 m backing carry sky at its original aspect;
+  // mirror the two edges to cover oblique views through the end windows.
+  t.wrapU=Texture.MIRROR_ADDRESSMODE;
+  t.uScale=1.5;
+  t.uOffset=-.25;
   const rng = new DeterministicRng(3);
   const sky = g.createLinearGradient(0, 0, 0, H * 0.7);
-  sky.addColorStop(0, '#092132');
-  sky.addColorStop(1, '#72b7b4');
+  sky.addColorStop(0, '#081c24');
+  sky.addColorStop(.48, '#205454');
+  sky.addColorStop(1, '#4e786f');
   g.fillStyle = sky;
   g.fillRect(0, 0, W, H);
-  g.fillStyle = 'rgba(165,204,216,0.13)';
-  for (let i = 0; i < 7; i++) {
-    const x = rng.nextFloat() * W;
-    const y = 40 + rng.nextFloat() * H * 0.3;
-    for (let k = 0; k < 4; k++) {
-      g.beginPath();
-      g.ellipse(x + k * 34, y + (k % 2) * 8, 46, 20, 0, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-  // A clouded moon beyond the opposite building.
-  const halo=g.createRadialGradient(W*.38,H*.295,1,W*.38,H*.295,96);
-  halo.addColorStop(0,'#dafbef');
-  halo.addColorStop(.2,'#8bd9caab');
+  patina(g,W,H,rng,.46);
+  // The moon sits in the open transom when viewed from the fourth row.
+  const mx=W*.713, my=H*.36;
+  const halo=g.createRadialGradient(mx,my,1,mx,my,120);
+  halo.addColorStop(0,'#9cbcbcad');
+  halo.addColorStop(.19,'#71b6ab6a');
   halo.addColorStop(1,'#397f8500');
   g.fillStyle=halo;
   g.fillRect(0,0,W,H);
   g.fillStyle='#d6f4de';
-  g.beginPath();g.arc(W*.38,H*.295,16,0,Math.PI*2);g.fill();
+  g.beginPath();g.arc(mx,my,10,0,Math.PI*2);g.fill();
   // 对面的教学楼。
   const bx = W * 0.22;
   const bw = W * 0.56;
-  const by = H * 0.36;
-  g.fillStyle = '#182d35';
+  const by = H * 0.46;
+  g.fillStyle = '#214243';
   g.fillRect(bx, by, bw, H - by);
-  g.fillStyle = '#264042';
-  g.fillRect(bx, by, bw, 14);
+  g.fillStyle = '#163536';
+  g.fillRect(bx-4, by, bw+8, 7);
   for (let floor = 0; floor < 6; floor++) {
     for (let i = 0; i < 14; i++) {
-      g.fillStyle = rng.nextFloat() < 0.15 ? '#e7b775' : '#0b151d';
-      g.fillRect(bx + 20 + i * (bw - 40) / 14, by + 34 + floor * 46, (bw - 40) / 14 - 14, 26);
+      g.fillStyle = rng.nextFloat() < 0.09 ? '#7f927b' : '#0b2325';
+      const x=bx+20+i*(bw-40)/14, y=by+18+floor*46;
+      g.fillRect(x,y,23,24);
+      g.fillStyle='#214243';
+      g.fillRect(x+11,y,1,24);
+      g.fillRect(x,y+7,23,1);
     }
   }
-  g.fillStyle='#d43521';
-  g.fillRect(bx+20+8*(bw-40)/14, by+34+46, (bw-40)/14-14, 26);
-  // 樟树。
-  for (let i = 0; i < 26; i++) {
-    const x = (i / 25) * W;
-    const r = 60 + rng.nextFloat() * 50;
-    g.fillStyle = i % 3 === 0 ? '#0a2522' : i % 3 === 1 ? '#0d2223' : '#102a29';
-    g.beginPath();
-    g.arc(x, H * 0.72 + rng.nextFloat() * 30, r, 0, Math.PI * 2);
-    g.fill();
+  function branch(x:number,y:number,a:number,len:number,d:number) {
+    const dx=Math.cos(a)*len,dy=Math.sin(a)*len;
+    g.beginPath();g.moveTo(x,y);
+    g.quadraticCurveTo(x+.44*dx+3, y+.42*dy+4,x+dx,y+dy);
+    g.lineWidth=.65+.22*d*d;
+    g.stroke();
+    if (d>0) {
+      for(const side of [-1,1]) branch(x+dx,y+dy,a+side*(.26+.5*rng.nextFloat()),len*(.6+.31*rng.nextFloat()),d-1);
+    } else {
+      for(let i=0;i<7;i++){
+        const sx=x+dx+rng.next(26)-13, sy=y+dy+rng.next(32)-16;
+        g.beginPath();g.moveTo(x+dx,y+dy);g.lineTo(sx,sy);g.stroke();
+        g.beginPath();
+        g.ellipse(sx,sy, 1+rng.nextFloat(), 3+6*rng.nextFloat(),a+rng.nextFloat()*1.7,0,Math.PI*2);
+        g.fill();
+      }
+    }
   }
+  g.fillStyle = g.strokeStyle = '#193e3c';
+  for(let i=0;i<10;i++) branch(i*105,430,-1.45,45+rng.next(16),5);
+  g.fillStyle = g.strokeStyle = '#0a2525';
+  for (const x of [67,284,543,909]) branch(x,430,-1.7,76,5);
   g.fillStyle = '#0a1617';
   g.fillRect(0, H * 0.8, W, H * 0.2);
   t.update();

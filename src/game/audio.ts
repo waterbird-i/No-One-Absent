@@ -310,6 +310,46 @@ export class AudioDirector {
     if (onPlatform) this.tone('triangle', 150, t, 0.16, this.envGain(dest, t, 0.004, 0.3 * loud, 0.15), 110);
   }
 
+  /** A small metal latch bounces twice on the terrazzo outside the door. */
+  droppedLatch(): void {
+    if (!this.live) return;
+    const dest = this.at(-3.95, .08, -2.7);
+    for (const delay of [0, .15, .23]) {
+      const t = this.now + delay;
+      const level = .14 * Math.exp(-delay * 9);
+      this.noise(t, .04, this.filter('highpass', 2500, .8, this.envGain(dest, t, .001, level * 3, .04)));
+      for (const frequency of [1190, 2682, 4361]) {
+        this.tone('sine', frequency, t, .32, this.envGain(dest, t, .001, level, .28));
+      }
+    }
+  }
+
+  /** Two short return-ring bursts heard through the classroom speaker. */
+  callBack(): void {
+    if (!this.live) return;
+    const dest = this.at(2.9, 2.7, -4.4);
+    for (const offset of [0, .68]) {
+      const t = this.now + offset;
+      for (const f of [425, 450]) {
+        this.tone('sine', f, t, .4, this.envGain(dest, t, .015, .18, .37));
+      }
+    }
+    const end = this.now + 1.23;
+    this.noise(end, .09, this.filter('bandpass', 1670, 1, this.envGain(dest, end, .002, .32, .075)));
+  }
+
+  reply(text: string): void {
+    if (!this.live || !this.voice || typeof speechSynthesis === 'undefined') return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = this.voice;
+    u.lang = 'zh-CN';
+    u.pitch = 1.08;
+    u.rate = .85;
+    u.volume = .76;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }
+
   pageTurn(x: number, z: number): void {
     if (!this.live) return;
     const t = this.now;

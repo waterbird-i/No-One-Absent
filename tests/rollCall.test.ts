@@ -45,12 +45,12 @@ describe('night exam', () => {
     expect(run.year).toBeLessThan(run.startYear);
   });
 
-  it('grades the paper, distinguishes a clean run, and prioritizes permanent detention', () => {
-    expect(verdict(0, 9, false, 0, 0)).toBe('repeat');
-    expect(verdict(5, 9, false, 0, 0)).toBe('repeat');
-    expect(verdict(6, 9, false, 1, 1)).toBe('escape');
-    expect(verdict(9, 9, false, 0, 1)).toBe('escape');
-    expect(verdict(9, 9, false, 0, 0)).toBe('perfect');
-    expect(verdict(9, 9, true, 5, 3)).toBe('lost');
+  it('requires a deliberate return call for the rescue and prioritizes permanent detention', () => {
+    expect(verdict(0, 9, false, false)).toBe('repeat');
+    expect(verdict(5, 9, false, true)).toBe('repeat');
+    expect(verdict(6, 9, false, false)).toBe('escape');
+    expect(verdict(9, 9, false, false)).toBe('escape');
+    expect(verdict(6, 9, false, true)).toBe('perfect');
+    expect(verdict(9, 9, true, true)).toBe('lost');
   });
 });

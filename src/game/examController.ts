@@ -64,6 +64,8 @@ export class ExamController {
   private tension = 0;
   private audioDt = 0;
   private lastCue = '';
+  private finalAnnounced = false;
+  private callElapsed = 0;
   get submitProgress() { return Math.min(1,this.submitHold / SUBMIT_HOLD_SECONDS); }
   get warning() { return this.practice?.warning ?? this.session.warning; }
   get inCatch() { return this.caught !== null; }
@@ -83,7 +85,7 @@ export class ExamController {
   }
 
   setDefense(held: boolean): void {
-    if (held && (this.paused || this.runComplete || this.dying || this.session.inputLocked)) return;
+    if (held && (this.paused || this.runComplete || this.dying || this.session.inputLocked || this.session.calledBack)) return;
     if (held && this.practice && !this.practice.warning) return;
     this.session.breathingHeld = held;
     if (!held) {
@@ -126,10 +128,10 @@ export class ExamController {
     this.originalSeed = seed;
     this.view = new PlayerView(scene, room.eye);
     this.haunting = new RollCallView(scene, this.view.camera);
-    this.paper = new PaperView(scene, room.desk, table);
+    this.paper = new PaperView(scene, room.desk);
     this.phone = new PhoneView(scene, this.view.camera, table);
     this.anomaly = new AnomalyView(scene, room.anomalySpots, room.eye);
-    this.teacher = new TeacherModel(scene);
+    this.teacher = new TeacherModel(scene,table.get('ledger.cover'));
     room.glow.addIncludedOnlyMesh(this.teacher.pupils);
     this.run = new RunState(seed);
     this.session = this.beginSession();
@@ -139,12 +141,16 @@ export class ExamController {
     this.haunting.hide();
     this.events.clear();
     this.lastCue = '';
+    this.callElapsed = 0;
+    this.finalAnnounced = false;
+    this.room.hallDark = false;
     this.tension = this.flicker = 0;
     this.captionLeft = 0;
     this.caption.style.opacity = '0';
     this.submitHeld = false;
     const config = new SessionConfig();
     config.rollCalls = true;
+    config.useLetters = true;
     const s = new ExamSession(this.data, this.table, this.run, InvigilatorProfile.patrol(), config, new DeathCurve(), this.room.layout);
     s.begin();
     this.session = s;
@@ -160,6 +166,8 @@ export class ExamController {
     this.submitHold = 0;
     this.lights = 1;
     this.wasPhoneOut = false;
+    Object.assign(this.pose,idleTeacherPose());
+    this.teacher.update(0,this.pose,true);
     this.teacher.setVisible(true);
     return s;
   }
@@ -175,14 +183,14 @@ export class ExamController {
   // ---- 输入 ----
 
   private get interactive(): boolean {
-    return !this.paused && !this.session.breathingHeld && !this.runComplete && this.death === null && !this.session.inputLocked;
+    return !this.paused && !this.session.calledBack && !this.session.breathingHeld && !this.runComplete && this.death === null && !this.session.inputLocked;
   }
 
   get phoneOut(): boolean {
     return this.session.gaze.state === GazeState.Phone;
   }
 
-  /** 左键：手机掏着 = 点光标下的键；看着卷子 = 点准星下的翻题按钮。 */
+  /** Click a number to focus its row, or click a bubble to fill it. */
   click(): void {
     if (!this.interactive) return;
     if (this.phoneOut) {
@@ -190,14 +198,17 @@ export class ExamController {
       if (key) this.pressPhone(key);
       return;
     }
-    if (this.session.gaze.state !== GazeState.Paper) return;
-    const delta = this.paper.hitTestAtCenter();
-    if (delta !== 0) this.flip(delta);
+    if (this.session.gaze.state !== GazeState.Paper || this.practice || this.warning) return;
+    const hit = this.paper.hitTestAtCenter();
+    if (!hit) return;
+    this.paper.current = hit.row;
+    this.paper.draw(this.session);
+    if (hit.choice !== null) this.select(hit.choice);
   }
 
   togglePhone(): void {
     if (!this.interactive || (this.practice && !this.practice.canToggle)) return;
-    this.session.setGaze(this.phoneOut ? GazeState.Paper : GazeState.Phone);
+    this.session.setGaze(this.phoneOut ? GazeState.Paper : GazeState.Phone, this.paper.current);
   }
 
   /** 鼠标：平时转头；手机掏着时移动手机上的光标。 */
@@ -215,27 +226,53 @@ export class ExamController {
   }
 
   pressPhone(key: PhoneKey): boolean {
-    if (!this.interactive) return false;
-    if (this.practice) return this.practice.press(this.session, key, this.paper.current, this.audio, this.phone);
+    if (!this.interactive || this.practice) return false;
+    if (key === 'back') {
+      this.togglePhone();
+      return true;
+    }
     return this.session.pressPhoneKey(key);
   }
 
   select(choice: number): void {
     if (!this.interactive || this.session.gaze.state !== GazeState.Paper) return;
     if (this.practice && this.practice.step !== 'answer') return;
+    if (this.warning) return;
+    if (!this.session.letters.hasRead(this.paper.current)) {
+      this.showCaption(this.table.get('ui.keys.unread'));
+      return;
+    }
     if (this.session.select(this.paper.current, choice)) {
+      if (!this.practice) {
+        const rows = this.session.questions;
+        for (let i = 1; i < rows.length; i++) {
+          const next = (this.paper.current + i) % rows.length;
+          if (rows[next].selected < 0) {
+            this.paper.current = next;
+            break;
+          }
+        }
+      }
       this.paper.draw(this.session);
       this.audio.pen();
     }
   }
 
   flip(delta: number): void {
+    if (this.phoneOut) {
+      this.pressPhone(delta > 0 ? 'down' : 'up');
+      return;
+    }
     if (this.practice && (this.practice.step !== 'flip' || this.paper.current !== 0 || delta < 1)) return;
     if (this.interactive && this.session.gaze.state === GazeState.Paper) this.paper.flip(delta, this.session);
   }
 
   notify(message: string): void {
     this.fallbackHint = message;
+    this.showCaption(message);
+  }
+
+  private showCaption(message: string): void {
     this.caption.textContent = message;
     this.captionLeft = 3;
   }
@@ -243,17 +280,17 @@ export class ExamController {
   /** Enter 按下 / 松开：按满 SUBMIT_HOLD_SECONDS 才交卷。 */
   setSubmitHeld(held: boolean): void {
     if (!held) this.submitHold = 0;
+    if (held && !this.practice && !this.session.enoughFilled) {
+      this.showCaption(this.table.get('ui.keys.minimum'));
+      return;
+    }
     this.submitHeld = held && this.interactive && !this.warning && (!this.practice || this.practice.step === 'submit');
   }
 
   // ---- 每帧 ----
 
   update(dt: number): void {
-    // 暂停 / 一轮结束时把按钮一起收起来：这里提前返回，不主动收就会停在最后一帧的状态上。
-    if (this.paused || this.runComplete) {
-      this.paper.setButtonsVisible(false);
-      return;
-    }
+    if (this.paused || this.runComplete) return;
     dt = Math.min(dt, 0.1);
     if (this.death) {
       this.updateDeath(dt);
@@ -261,6 +298,23 @@ export class ExamController {
     }
 
     const s = this.session;
+    if (s.calledBack) {
+      this.events.clear();
+      if (this.callElapsed === 0) {
+        this.audio.callBack();
+        this.showCaption(this.table.get('ui.phone.connect'));
+      }
+      const previous = this.callElapsed;
+      this.callElapsed += dt;
+      if (previous < 1.4 && this.callElapsed >= 1.4 && s.score >= 6) {
+        const reply = this.table.get('ui.phone.voice');
+        this.showCaption(reply);
+        this.audio.reply(reply);
+      }
+      this.present(dt);
+      if (this.callElapsed >= 2.8) this.advance(s.finish());
+      return;
+    }
     if (!s.inputLocked) s.setGaze(gazeFromPitch(s.gaze.state, this.view.pitchDeg));
     const out = this.phoneOut;
     if (out !== this.wasPhoneOut) {
@@ -295,6 +349,11 @@ export class ExamController {
       s.tick(dt, this.events);
     }
     this.handleEvents();
+    if (s.finalChoice && !this.finalAnnounced) {
+      this.finalAnnounced = true;
+      this.showCaption(this.table.get('ui.phone.final'));
+      this.audio.pageTurn(this.face.x, this.face.z);
+    }
     if (s.inputLocked || this.practice || this.gentle || s.gaze.isDead) this.haunting.hide();
     else this.haunting.update(dt, s.rollCall, this.events.call === 'marked');
     this.updateCatch(dt);
@@ -352,6 +411,8 @@ export class ExamController {
         case PhoneEventKind.SilentArrival:
           this.audio.vibrate();
           this.phone.notify(true);
+          if (this.session.letters.count === 3) this.audio.droppedLatch();
+          if (this.session.letters.count === 6) this.room.hallDark = true;
           if (!this.phoneOut && !this.gentle) this.view.kick(0.3, 0, 0);
           break;
         case PhoneEventKind.SearchDone:
@@ -438,6 +499,7 @@ export class ExamController {
     pose.speed = 0;
     pose.reading = false;
     pose.rage = 1;
+    pose.scare = false;
     pose.lookPitch = 0.15;
     let lo = 0;
     let hi = 1;
@@ -493,14 +555,16 @@ export class ExamController {
     const eye = this.room.eye;
     const pose = this.pose;
     const close = p !== null && (p.state === PatrolState.Caught || p.state === PatrolState.Glaring);
+    // Glaring keeps the same rage value after the forced close-up ends.
+    pose.scare = !this.gentle && !!this.caught?.stung && p?.state === PatrolState.Caught;
     if (p) {
       pose.x = p.x;
       pose.z = p.z;
       pose.y = L.isOnPlatform(p.z) ? L.platformHeight : 0;
       pose.bodyYaw = p.bodyYaw;
       pose.lookYaw = close ? yawTo(p.x, p.z, eye.x, eye.z) : p.lookYaw;
-      pose.speed = p.speed;
-      pose.reading = p.reading;
+      pose.speed = s.finalChoice ? 0 : p.speed;
+      pose.reading = s.finalChoice || p.reading;
       pose.rage = this.gentle ? 0 : p.rage;
       pose.lean = close && !this.gentle ? this.closeLean : 0;
       const eyeOnYou = close || p.watchingPlayer || p.state === PatrolState.Alert || p.state === PatrolState.Investigating;
@@ -513,6 +577,7 @@ export class ExamController {
     }
     if (this.teacher.root.isEnabled() === (this.gentle && close)) this.teacher.setVisible(!this.gentle || !close);
     this.teacher.update(dt, pose);
+    this.paper.shadeFromTeacher(pose.x, pose.z);
 
     this.flicker = Math.max(0, this.flicker - dt);
     const anomaly = s.gaze.activeGaze === GazeKind.Anomaly;
@@ -522,6 +587,7 @@ export class ExamController {
     const target = warning ? .62 + .38 * (1 - warning.remaining / warning.duration) : 0;
     this.tension += (target - this.tension) * (1 - Math.exp(-dt * 3.1));
     const lights = this.lights * (1 - this.tension * (this.gentle ? .27 : .61));
+    this.teacher.setWindowLight(lights);
     this.room.update(dt, {
       wallClockMinutes: s.clock.wallClockMinutes(s.context.clockOffset),
       lights,
@@ -533,7 +599,6 @@ export class ExamController {
     const rage = this.gentle ? 0 : p?.rage ?? 0;
     const watched = p?.watchingPlayer ?? false;
     this.view.update(dt, s.gaze, { watched, suspicion, rage });
-    this.paper.setButtonsVisible(s.gaze.state === GazeState.Paper && !s.inputLocked);
     this.paper.setSubmitProgress(this.submitHold / SUBMIT_HOLD_SECONDS);
     this.anomaly.update(dt, s.gaze);
 
@@ -604,6 +669,7 @@ export class ExamController {
       const distance = 1.1 + (near - 1.1) * rush;
       const pose = this.pose;
       pose.rage = 1;
+      pose.scare = true;
       pose.lean = 0.45;
       pose.speed = 0;
       pose.reading = false;
@@ -634,7 +700,6 @@ export class ExamController {
     });
     this.view.update(dt, this.session.gaze, { watched: true, suspicion: 1, rage: after >= 0 && !this.gentle ? 1 : 0 });
     this.phone.update(dt, this.session, false, null);
-    this.paper.setButtonsVisible(false);
     this.paper.setSubmitProgress(0);
     if (d.elapsed < d.duration) return;
 

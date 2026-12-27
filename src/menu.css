@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 0 9vw;
+  padding: 0 8vw;
   color: #f1ede1;
   background: linear-gradient(90deg, #02080999, transparent 62%), url('./hall.png') 64% center / cover;
   font: 16px/1.6 "Microsoft YaHei", sans-serif;
@@ -33,24 +33,64 @@
   display:inline-block; content:""; height: .86em; width: 3px; margin-right: 11px; background:#c54436;
 }
 #candidate { font-family: Consolas, "Microsoft YaHei", monospace; padding: 3px 8px; background: #050a0b66; }
-#gate-bar section { width: min(41vw, 570px); }
+#gate-bar section { width: min(47vw, 710px); }
 #identity { width: fit-content; }
-#grade {
+#title {
+  position:relative;
+  margin:0 0 .35em -.04em;
+  font:500 min(15vh,8.3vw,145px)/1.25 STKaiti,KaiTi,SimSun,serif;
+  letter-spacing:.055em;
+  color:#f0ead6;
+  text-shadow:0 4px 20px #000;
+}
+#title::before, #title::after {
+  content:"";
+  position:absolute;
+  left:-.14em;
+  top:.025em;
+  width:1.23em;
+  height:1.12em;
+  border:solid #c64530;
+  border-width:.036em .012em .021em .015em;
+  border-radius:54% 49% 53% 48%;
+  transform:rotate(-21deg);
+  pointer-events:none;
+}
+#title::after {
+  left:-.10em;
+  top:.035em;
+  transform:rotate(-43deg);
+  border-width:1px 2px 1px 1px;
+  border-left-color:transparent;
+}
+#hook {
+  font:clamp(16px,1.55vw,25px)/1.7 SimSun,serif;
+  color:#dfdece;
+  margin:0 0 .5em;
+  letter-spacing:.12em;
+}
+#gate-bar #case {
+  color:#a6c7bc;
+  padding:5px 0;
+  font:clamp(13px,1vw,16px)/1.5 SimSun,serif;
+  letter-spacing:.14em;
+  border:0;
+}
+#gate-bar #case::before { content:""; display:inline-block; width:1.6em; height:1px; background:currentColor; margin:0 .75em .34em 0 }
+#gate-bar #case:hover {color:#f1ede1}
+#grade:not([hidden]) {
   display:flex; align-items: center;
-  font: 500 min(27vh,17vw)/.83 "Times New Roman", serif;
+  font: 500 min(14vh,10vw)/.83 "Times New Roman", serif;
   transform: rotate(-6deg);
-  color:#ebe9db;
+  width:fit-content;
+  margin-bottom:.38em;
+  color:#db5440;
   text-shadow: 2px 2px 2px #081310;
 }
 #grade svg { width:.67em; margin: -.17em 0 0 -.1em; color: #d94130; transform:rotate(-7deg) }
-#subtitle {
-  display:flex; gap: .8em; align-items:center;
-  font: 600 min(4.3vh,2.6vw)/1.2 SimSun, serif;
-  letter-spacing:.24em; margin: .55em 0 0;
-}
-#subtitle::before,#subtitle::after { content:""; height:1px; background:#a3b5ac99;flex:1 }
 #verdict { font: 600 clamp(30px,4vw,68px)/1.26 SimSun, serif;letter-spacing:.16em;margin:0 }
-#story { margin: 4vh 0 5vh; color: #cdd6cc; font: clamp(15px,1.25vw,21px)/1.9 SimSun,serif;letter-spacing:.13em }
+#story { margin: 4vh 0 3vh; color: #cdd6cc; font: clamp(15px,1.16vw,20px)/1.9 SimSun,serif;letter-spacing:.09em }
+#gate-bar.results #story { text-wrap:pretty; max-width:30em; line-height:1.85; color:#e2e0cf; text-shadow:0 1px 4px #000; }
 #marks:not(:empty) { color: #d0c5ad; font: 15px/2 Consolas, "Microsoft YaHei",monospace; margin: -2vh 0 5vh; white-space:pre-wrap; }
 #gate-bar nav { display:flex; gap:18px; align-items:center }
 #gate-bar button {
@@ -71,6 +111,20 @@
 #gate-bar #gate-help:hover {background:#aabeba24;}
 #gate-bar button:disabled { opacity: .55; cursor:wait }
 #gate-bar button:focus-visible { outline:2px solid white; outline-offset:4px }
+#prologue {
+  box-sizing:border-box; width:min(92vw,560px); max-height:88vh;
+  padding:clamp(21px,5vmin,54px);
+  border:0; color:#232e2d;
+  background:repeating-linear-gradient(173deg,#ffffff06 0 1px,transparent 2px 5px),linear-gradient(115deg,#bfbda6,#e4dfc7 60%,#ccc6ac);
+  box-shadow:0 14px 80px #000b;
+  font:clamp(15px,1.1vw,18px)/1.9 SimSun,serif;
+}
+#prologue::backdrop { background:#030a0ace }
+#case-stamp { float:right; color:#8f392a; border:2px solid; transform:rotate(-7deg); padding:1px .6em; letter-spacing:.16em; font-weight:bold; }
+#case-heading { margin:0 0 .9em; padding:0 0 .4em; border-bottom:1px solid #746a58; font-size:1.4em; letter-spacing:.14em }
+#case-voice { margin:1.2em 0; color:#843124; font-size:1.15em; font-weight:bold }
+#case-back { cursor:pointer; border:1px solid #5f6354; color:inherit; background:none; padding:5px 22px; font:inherit }
+#case-back:hover { background:#5f635414 }
 #hint { z-index:5; box-sizing:border-box; overflow:auto; }
 #hint .hint-panel { max-height:83vh; overflow:auto; border-left:2px solid #ab3c30; }
 #caption { z-index:2; bottom: 1%; font-size:clamp(14px,1.4vw,22px); background:#061012e0; white-space:pre-wrap; }
@@ -84,9 +138,14 @@
 }
 @media(max-aspect-ratio: 4/5) {
   #gate-bar { background-position: 58% center; background-image:linear-gradient(90deg,#010908e6,#04111238),url('./hall.png') }
-  #grade { font-size:31vw }
-  #subtitle { font-size:6vw }
-  #gate-bar section { width:90vw }
+  #title { font-size:14vw }
+  #gate-bar section { width:87vw }
+  #hook { white-space:pre-line }
+}
+@media(max-height:600px),(max-width:520px) {
+  #gate-bar.results { padding-top:80px; padding-bottom:44px; justify-content:flex-start }
+  #gate-bar.results footer { display:none }
+  #gate-bar.results #story { max-width:min(90%,30em); font-size:14px; }
 }
 
 

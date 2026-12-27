@@ -1,40 +1,23 @@
 import {
-  Color3, DynamicTexture, Mesh, MeshBuilder, PointLight, Quaternion, StandardMaterial, Texture, TransformNode, Vector3,
-  CreateBoxVertexData, VertexBuffer, VertexData, type Camera, type Scene,
+  Color3, DynamicTexture, Mesh, MeshBuilder, PointLight, StandardMaterial, Texture, TransformNode, Vector3,
+  VertexBuffer, VertexData, type Camera, type Scene,
 } from '../babylon';
 import {
-  formatArgs, formatTemplate, PHONE_MENU, PhoneApp, PhoneKey, PhoneNotice, PhoneScreen, type ExamSession, type FlipPhone, type StringTable,
+  PhoneKey, type ExamSession, type StringTable,
 } from '../core';
 import { bone, flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
+import { casing, hands, movableThumb, roundedShell } from './phoneModel';
 
 const SANS = '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
-/** 逻辑分辨率：一行正好放下 11 个字（短信表 max_chars 的硬约束）。 */
+/** 逻辑分辨率：一行正好放下 9 个字（短信表 max_chars 的硬约束）。 */
 const LCD_W = 160;
 const LCD_H = 200;
 /** 画布按 2 倍分辨率画，缩小显示时字边才干净。 */
 const LCD_RES = 2;
-const BG = [224, 176, 78] as const;
-const INK = [43, 29, 8] as const;
+const BG = [160, 209, 190] as const;
+const INK = [15, 43, 41] as const;
 const BG_CSS = 'rgb(' + BG.join(',') + ')';
 const INK_CSS = 'rgb(' + INK.join(',') + ')';
-
-const BODY = hex('#e24b5b');
-const BODY_DARK = hex('#b73442');
-const PLATE = hex('#d7dbe0');
-const NAV = hex('#4a4f57');
-const BEZEL = hex('#17181b');
-const SKIN = hex('#f1c9a5');
-const SLEEVE = hex('#2e5ea8');
-const CUFF = hex('#f2f2ec');
-const CHARM = hex('#ff9ec4');
-
-const APP_LABEL: Record<PhoneApp, string> = {
-  [PhoneApp.Search]: 'sms.menu.search',
-  [PhoneApp.Ask]: 'sms.menu.ask',
-  [PhoneApp.Inbox]: 'sms.inbox.title',
-  [PhoneApp.Calc]: 'sms.menu.calc',
-  [PhoneApp.Profile]: 'sms.menu.profile',
-};
 
 interface KeyDef { key: PhoneKey; x: number; y: number; w: number; h: number; cell: number }
 
@@ -64,19 +47,18 @@ function travel(down: number): number { return 0.0012 * Math.min(1, down * 2); }
 function makeKeypad(scene: Scene, keys: KeyMesh[]) {
   const positions: number[] = [], normals: number[] = [], indices: number[] = [], uvs: number[] = [];
   for (const def of KEYS) {
-    const box = CreateBoxVertexData({ width: def.w, height: def.h, depth: KEY_DEPTH });
-    const points = box.positions!;
+    const box = roundedShell(def.w, def.h, KEY_DEPTH, Math.min(def.w, def.h) * .39, .0006);
+    const points = box.positions;
     const first = positions.length;
     for (let i = 0; i < points.length; i += 3) {
       positions.push(def.x + points[i], def.y + points[i+1], KEY_Z + points[i+2]);
-      normals.push(box.normals![i], box.normals![i+1], box.normals![i+2]);
+      normals.push(box.normals[i], box.normals[i+1], box.normals[i+2]);
       // The front face of each key points toward local -Z, with Y up.
-      const front = box.normals![i+2] < 0;
-      const u = front && points[i] > 0 ? .98 : .02;
-      const v = front && points[i+1] > 0 ? .02 : .98;
+      const u = .5 + points[i] / def.w * .96;
+      const v = .5 - points[i+1] / def.h * .96;
       uvs.push((def.cell % 4 + u) / 4, 1 - (Math.floor(def.cell / 4) + v) / 4);
     }
-    for (const i of box.indices!) indices.push(first / 3 + i);
+    for (const i of box.indices) indices.push(first / 3 + i);
     keys.push({ def, first, end: positions.length, down: 0 });
   }
   const mesh = new Mesh('phone.keypad', scene);
@@ -94,15 +76,14 @@ function makeKeypad(scene: Scene, keys: KeyMesh[]) {
 
 /**
  * 桌肚下面的翻盖机：摸出来的时候盖子翻开，收起来的时候合上。
- * 屏幕是 240×300 的点阵：先用系统字体画，再逐像素二值化成两种颜色 —— 所以看起来像真的 LCD。
+ * 屏幕是 320×400 的点阵：先用系统字体画，再逐像素二值化成两种颜色 —— 所以看起来像真的 LCD。
  * 键是真的键：鼠标（屏幕上的虚拟光标）点、数字键按都行，按下去会凹、右手拇指会过去。
  */
 export class PhoneView {
   readonly root: TransformNode;
   private readonly lower: TransformNode;
   private readonly upper: TransformNode;
-  private readonly thumb: Mesh;
-  private readonly thumbTip: Mesh;
+  private readonly thumb: ReturnType<typeof movableThumb>;
   private readonly keys: KeyMesh[] = [];
   private readonly keypad: ReturnType<typeof makeKeypad>;
   private underCursor: KeyDef | null = null;
@@ -112,10 +93,9 @@ export class PhoneView {
   private readonly light: PointLight;
   private readonly thumbRest = new Vector3(0.019, -0.074, -0.02);
   private readonly thumbAim = new Vector3();
-  private readonly thumbRoot = new Vector3(0.034, -0.1, -0.004);
   private shown = 0;
   private open = 0;
-  private lastRevision = -1;
+  private lastPage = '';
   private redrawIn = 0;
   private time = 0;
   private flash = 0;
@@ -132,19 +112,27 @@ export class PhoneView {
 
     // 机身：下半边（键盘）、上半边（屏幕）、铰链、挂饰。
     const k = new Kit(scene, 'phone.part');
-    k.box(BODY, [0.05, 0.095, 0.012], [0, -0.0475, 0]);
-    k.box(PLATE, [0.044, 0.088, 0.001], [0, -0.047, -0.0063]);
-    k.cyl(NAV, 0.03, 0.03, 0.001, [0, -0.0185, -0.0066], [Math.PI / 2, 0, 0], undefined, 16);
-    k.box(BODY_DARK, [0.05, 0.004, 0.0125], [0, -0.093, 0]);
-    this.attach(k, this.lower, vc);
-    k.box(BODY, [0.05, 0.092, 0.01], [0, 0.046, 0]);
-    k.box(BEZEL, [0.046, 0.058, 0.001], [0, 0.05, -0.0053]);
-    k.box(BEZEL, [0.012, 0.002, 0.001], [0, 0.085, -0.0053]);
-    k.box(BODY_DARK, [0.05, 0.004, 0.0105], [0, 0.09, 0]);
-    this.attach(k, this.upper, vc);
-    k.cyl(BODY_DARK, 0.009, 0.009, 0.052, [0, 0, 0.001], [0, 0, Math.PI / 2], undefined, 10);
-    k.cyl(hex('#333333'), 0.0015, 0.0015, 0.03, [-0.027, -0.012, 0.004], [0, 0, 0.2], undefined, 4);
-    k.ball(CHARM, [0.012, 0.012, 0.006], [-0.03, -0.03, 0.004], undefined, undefined, 5);
+    casing(scene, false).parent = this.lower;
+    casing(scene, true).parent = this.upper;
+    k.cyl(hex('#2b3434'), .0105, .0105, .053, [0, 0, .001], [0, 0, Math.PI / 2], undefined, 24);
+    k.cyl(hex('#73786e'), .0107, .0107, .029, [0, 0, .001], [0, 0, Math.PI / 2], undefined, 24);
+    for (const sign of [-1,1]) {
+      for (const band of [.0155,.0164,.0245]) {
+        k.cyl(hex('#c6bd9f'), .0108, .0108, .00052, [sign*band, 0, .001], [0, 0, Math.PI / 2], undefined, 24);
+      }
+    }
+    // Double loop with a tiny red knot and a short, frayed silk tassel.
+    const silk = hex('#801f19');
+    for (const side of [-1, 1]) {
+      k.limb(silk, .00052, [-.025, -.003, -.001], [-.035, -.008, -.001 + .001 * side]);
+      k.limb(silk, .00052, [-.035, -.008, -.001 + .001 * side], [-.045, -.032, -.003 + .001 * side]);
+    }
+    k.ball(silk, [.005, .007, .005], [-.0455,-.033,-.003], undefined, undefined, 8);
+    k.cyl(hex('#c09857'), .004, .004, .002, [-.046,-.036,-.003], [0,0,-.15]);
+    for (let i = 0; i < 8; i++) {
+      k.limb(silk, .0005, [-.046 + (i-4)*.00035,-.037,-.003],
+        [-.053+(i-4)*.001, -.055+.003*Math.sin(i*3), -.002+.0004*i]);
+    }
     this.attach(k, this.root, vc);
 
     // 屏幕。
@@ -173,47 +161,26 @@ export class PhoneView {
     this.keypad = makeKeypad(scene, this.keys);
     this.keypad.mesh.material = legendMat;
     this.keypad.mesh.parent = this.lower;
-    legendMat.emissiveColor = new Color3(0.35, 0.35, 0.35);
-    legendMat.specularColor = Color3.Black();
-    this.hover = MeshBuilder.CreateBox('phone.hover', { width: 1, height: 1, depth: 0.0004 }, scene);
+    legendMat.emissiveColor = new Color3(0.26, 0.28, 0.28);
+    legendMat.specularColor = hex('#293130');
+    this.hover = MeshBuilder.CreatePlane('phone.hover', { width: .93, height: .86 }, scene);
     this.hover.material = flatMaterial(scene, 'phone.hover.mat', hex('#ffe08a'), hex('#8a6a20'));
-    (this.hover.material as StandardMaterial).alpha = 0.45;
+    (this.hover.material as StandardMaterial).alpha = 0.26;
     this.hover.parent = this.lower;
     this.hover.isPickable = false;
     this.hover.setEnabled(false);
 
     // 两只手从下面托着手机；右手拇指是单独的，会移到要按的那个键上。
-    const skin = new Kit(scene, 'phone.hand');
-    for (const s of [-1, 1]) {
-      skin.ball(SKIN, [0.05, 0.075, 0.03], [s * 0.031, -0.075, 0.022], undefined, undefined, 7);
-      for (let f = 0; f < 3; f++) {
-        const y = -0.047 - f * 0.013;
-        skin.limb(SKIN, 0.0075, [s * 0.037, y, 0.018], [s * 0.029, y + 0.002, -0.004]);
-      }
-      skin.limb(SLEEVE, 0.024, [s * 0.07, -0.21, 0.07], [s * 0.04, -0.118, 0.034]);
-      skin.limb(CUFF, 0.0255, [s * 0.05, -0.145, 0.045], [s * 0.043, -0.126, 0.037]);
-      skin.limb(SKIN, 0.017, [s * 0.042, -0.12, 0.034], [s * 0.034, -0.095, 0.025]);
-    }
-    skin.limb(SKIN, 0.009, [-0.041, -0.1, 0.002], [-0.027, -0.068, -0.009]);
-    this.attach(skin, this.lower, vc);
-    this.thumb = MeshBuilder.CreateCylinder('phone.thumb', { diameter: 0.018, height: 1, tessellation: 8 }, scene);
-    paintAll(this.thumb, SKIN);
-    this.thumb.material = vc;
-    this.thumb.parent = this.lower;
-    this.thumb.rotationQuaternion = new Quaternion();
-    this.thumb.isPickable = false;
-    this.thumbTip = MeshBuilder.CreateSphere('phone.thumb.tip', { diameterX: 0.018, diameterY: 0.02, diameterZ: 0.014, segments: 6 }, scene);
-    paintAll(this.thumbTip, SKIN);
-    this.thumbTip.material = vc;
-    this.thumbTip.parent = this.lower;
-    this.thumbTip.isPickable = false;
+    hands(scene).parent = this.lower;
     this.thumbAim.copyFrom(this.thumbRest);
+    this.thumb = movableThumb(scene, this.thumbRest);
+    this.thumb.mesh.parent = this.lower;
 
     this.light = new PointLight('phone.light', new Vector3(0, 0.03, -0.08), scene);
     // Keep the light in the same render pass while the phone opens and closes.
     this.light.parent = camera;
     this.light.includedOnlyMeshes = this.root.getChildMeshes().concat(scene.meshes.filter(m => m.name.startsWith('paper')));
-    this.light.diffuse = new Color3(1, 0.72, 0.32);
+    this.light.diffuse = new Color3(.32, .74, .66);
     this.light.specular = Color3.Black();
     this.light.range = 0.7;
     this.light.intensity = 0;
@@ -282,7 +249,7 @@ export class PhoneView {
 
     const e = this.shown;
     const shake = this.buzz > 0 ? Math.sin(this.time * 90) * 0.0015 : 0;
-    this.root.position.set(shake, -0.2 + (0.2 * e), 0.15 + 0.091 * e);
+    this.root.position.set(shake, -0.2 + (0.2 * e), 0.15 + 0.067 * e);
     this.root.rotation.x = (1 - e) * -0.5;
     this.light.position.copyFrom(this.root.position);
     this.light.position.y += .03;
@@ -310,264 +277,77 @@ export class PhoneView {
     }
 
     this.aimTime = Math.max(0, this.aimTime - dt);
-    const target = this.aimKey && this.aimTime > 0 ? new Vector3(this.aimKey.def.x, this.aimKey.def.y - 0.002, -0.011) : hovered ? new Vector3(hovered.x, hovered.y - 0.004, -0.015) : this.thumbRest;
+    const target = this.aimKey && this.aimTime > 0 ? new Vector3(this.aimKey.def.x, this.aimKey.def.y - 0.002, -0.016) : hovered ? new Vector3(hovered.x, hovered.y - 0.004, -0.02) : this.thumbRest;
     this.thumbAim.addInPlace(target.subtract(this.thumbAim).scale(1 - Math.exp(-dt * 22)));
-    this.placeThumb();
+    this.thumb.aim(this.thumbAim);
 
-    const p = session.phone;
-    const lit = !p.dead;
-    this.light.intensity = lit ? 0.32 * e + this.flash * 0.3 : 0;
+    const p = session.letters;
+    this.light.intensity = .3 * e + this.flash * .09;
     this.redrawIn -= dt;
-    if (p.revision !== this.lastRevision || this.redrawIn <= 0) {
-      this.lastRevision = p.revision;
-      this.redrawIn = 0.25;
-      this.draw(session, p);
+    const page = [out, p.row, p.answer, p.storyNumber, session.finalChoice, session.calledBack].join('/');
+    if (page !== this.lastPage || this.redrawIn <= 0) {
+      this.lastPage = page;
+      this.redrawIn = p.answer ? .5 : .12;
+      this.draw(session, out);
     }
-    this.lcd.level = lit ? 1 : 0;
+    this.lcd.level = out ? 1 : 0;
   }
 
-  private placeThumb(): void {
-    const root = this.thumbRoot.add(this.thumbAim.subtract(this.thumbRest).scale(0.45));
-    const tip = this.thumbAim;
-    const d = tip.subtract(root);
-    const len = Math.max(0.01, d.length());
-    this.thumb.position.copyFrom(root.add(tip).scale(0.5));
-    this.thumb.scaling.set(1, len, 1);
-    Quaternion.FromUnitVectorsToRef(Vector3.Up(), d.normalize(), this.thumb.rotationQuaternion!);
-    this.thumbTip.position.copyFrom(tip);
-  }
-
-  // ───────────── 屏幕 ─────────────
-
-  private draw(s: ExamSession, p: FlipPhone): void {
+  private draw(s: ExamSession, out: boolean): void {
     const g = this.lcd.getContext() as CanvasRenderingContext2D;
     g.setTransform(LCD_RES, 0, 0, LCD_RES, 0, 0);
-    if (p.dead) {
-      g.fillStyle = '#16140f';
+    if (!out) {
+      g.fillStyle = '#17241f';
       g.fillRect(0, 0, LCD_W, LCD_H);
       this.lcd.update();
       return;
     }
-    const t = (key: string): string => this.table.get(key);
-    const invert = this.flash > 0.5;
+    const p = s.letters;
+    const t = (key: string): string => this.table.get('ui.phone.' + key);
     g.fillStyle = BG_CSS;
     g.fillRect(0, 0, LCD_W, LCD_H);
     g.fillStyle = INK_CSS;
     g.strokeStyle = INK_CSS;
     g.textBaseline = 'top';
-    const blink = Math.floor(this.time * 2.5) % 2 === 0;
-
-    // 状态栏：信号、运营商、情景模式、未读、时间、电池。
-    for (let i = 0; i < 4; i++) g.fillRect(2 + i * 4, 11 - (i + 1) * 2.4, 3, (i + 1) * 2.4);
-    g.font = 'bold 11px ' + SANS;
-    g.textAlign = 'left';
-    g.fillText(t('sms.carrier'), 19, 1);
-    if (p.silent) drawMuted(g, 67, 1.5, 0.72);
-    if (p.unread > 0 && blink) drawEnvelope(g, 81, 2.5, true, 0.72);
-    g.textAlign = 'right';
-    g.fillText(clockText(s.clock.wallClockMinutes(0)), LCD_W - 25, 1);
-    g.lineWidth = 1.5;
-    g.strokeRect(LCD_W - 22, 2, 17, 9);
-    g.fillRect(LCD_W - 5, 4.5, 2, 4);
-    const bars = p.batteryBars;
-    if (bars > 1 || blink) for (let i = 0; i < bars; i++) g.fillRect(LCD_W - 20.5 + i * 3.4, 3.5, 2.6, 6);
-
-    // 标题栏（反白）。
-    const title = this.titleFor(p);
-    g.fillRect(0, 14, LCD_W, 19);
-    g.fillStyle = BG_CSS;
-    g.textAlign = 'center';
-    g.font = 'bold 14px ' + SANS;
-    g.fillText(title, LCD_W / 2, 16.5);
-    g.fillStyle = INK_CSS;
-
-    this.drawBody(g, s, p, blink);
-
-    // 软键。
-    g.fillRect(0, LCD_H - 18, LCD_W, 1.5);
+    for (let i = 0; i < 4; i++) g.fillRect(4 + i * 4, 14 - (i + 1) * 2.4, 3, (i + 1) * 2.4);
+    drawEnvelope(g, 26, 5, true, .76);
     g.font = 'bold 12px ' + SANS;
-    g.textAlign = 'left';
-    g.fillText(t('sms.softkey.ok'), 4, LCD_H - 14.5);
-    g.textAlign = 'right';
-    g.fillText(t('sms.softkey.back'), LCD_W - 4, LCD_H - 14.5);
-
-    pixelate(g, invert);
+    g.textAlign = 'center';
+    g.fillText(clockText(s.clock.wallClockMinutes(0)), 80, 3);
+    g.lineWidth = 1.5;
+    g.strokeRect(130, 5, 22, 10);
+    g.fillRect(153, 8, 2, 4);
+    g.fillRect(132, 7, Math.ceil(p.battery * 18), 6);
+    g.fillRect(0, 20, LCD_W, 25);
+    g.fillStyle = BG_CSS;
+    g.font = 'bold 16px ' + SANS;
+    g.fillText(t('sender'), 80, 24);
+    g.fillStyle = INK_CSS;
+    const row = String(p.row + 1).padStart(2, '0');
+    if (s.calledBack) {
+      g.font = 'bold 23px monospace';
+      g.fillText('0601', 80, 76);
+      g.font = 'bold 16px ' + SANS;
+      g.fillText(t('connect'), 80, 116);
+    } else if (p.answer) {
+      g.font = 'bold 34px monospace';
+      g.fillText(row + ' · ' + p.answer, 80, 56);
+      g.font = 'bold 16px ' + SANS;
+      g.textAlign = 'left';
+      const text = p.storyNumber ? t('sms' + p.storyNumber) : '…';
+      wrapText(g, text, 8, 103, 144, 22);
+    } else {
+      g.font = 'bold 21px ' + SANS;
+      g.fillText(row + '  ' + t('wait'), 80, 79);
+      g.fillRect(15, 119, 130 * p.progress, 5);
+    }
+    g.fillRect(4, 172, 152, 1.5);
+    g.font = 'bold 14px ' + SANS;
+    g.textAlign = 'center';
+    const action = s.finalChoice ? 'OK  ' + t('callback') : t('received') + '  ' + p.count + ' / ' + s.questions.length;
+    if (!s.calledBack) g.fillText(action, 80, 179);
+    pixelate(g);
     this.lcd.update();
-  }
-
-  private titleFor(p: FlipPhone): string {
-    const t = (key: string): string => this.table.get(key);
-    switch (p.screen) {
-      case PhoneScreen.Search:
-      case PhoneScreen.Searching:
-      case PhoneScreen.SearchResult: return t('sms.menu.search');
-      case PhoneScreen.Ask:
-      case PhoneScreen.Sent: return t('sms.menu.ask');
-      case PhoneScreen.Inbox: return t('sms.inbox.title');
-      case PhoneScreen.Message: return p.openMessage ? t(p.openMessage.senderKey) : t('sms.inbox.title');
-      case PhoneScreen.Calc: return t('sms.menu.calc');
-      case PhoneScreen.Profile: return t('sms.menu.profile');
-      default: return t('sms.carrier');
-    }
-  }
-
-  private drawBody(g: CanvasRenderingContext2D, s: ExamSession, p: FlipPhone, blink: boolean): void {
-    const t = (key: string): string => this.table.get(key);
-    const x = 5;
-    let y = 37;
-    g.textAlign = 'left';
-    g.font = 'bold 13px ' + SANS;
-    const line = (text: string, size = 13, gap = 16): void => {
-      g.font = 'bold ' + size + 'px ' + SANS;
-      y = wrapText(g, text, x, y, LCD_W - 2 * x, gap);
-    };
-    const field = (value: string, length: number): void => {
-      g.font = 'bold 22px ' + SANS;
-      let text = '';
-      for (let i = 0; i < length; i++) text += i < value.length ? value[i] : '_';
-      g.fillText(text, x + 3, y);
-      if (blink && value.length < length) g.fillRect(x + 3 + g.measureText(value).width, y + 22, 11, 2);
-      y += 29;
-    };
-    const notice = (): void => {
-      if (p.notice === PhoneNotice.Balance) line(t('sms.balance.insufficient'));
-      else if (p.notice === PhoneNotice.NoSuchQuestion) line(t('sms.ask.none'));
-    };
-    const balance = (): void => line(formatTemplate(t('sms.balance.fmt'), p.balanceText), 12, 15);
-
-    switch (p.screen) {
-      case PhoneScreen.Home: {
-        PHONE_MENU.forEach((app, i) => {
-          const selected = i === p.menuIndex;
-          if (selected) g.fillRect(2, y - 1.5, LCD_W - 4, 20);
-          g.fillStyle = selected ? BG_CSS : INK_CSS;
-          g.font = 'bold 14px ' + SANS;
-          let label = (i + 1) + ' ' + t(APP_LABEL[app]);
-          if (app === PhoneApp.Inbox && p.unread > 0) label += '(' + p.unread + ')';
-          g.fillText(label, x + 1, y + 1.5);
-          g.fillStyle = INK_CSS;
-          y += 21;
-        });
-        y += 3;
-        balance();
-        if (p.unread > 0 && blink) line(formatTemplate(t('sms.home.unread_fmt'), String(p.unread)), 12, 15);
-        break;
-      }
-      case PhoneScreen.Search:
-        line(t('sms.search.prompt'));
-        field(p.input, p.codeLength);
-        line(t('sms.search.price'), 12, 15);
-        balance();
-        notice();
-        break;
-      case PhoneScreen.Searching: {
-        line(t('sms.search.loading') + '.'.repeat(1 + (Math.floor(this.time * 3) % 3)), 12, 15);
-        field(p.input, p.codeLength);
-        g.lineWidth = 1.5;
-        g.strokeRect(x, y, LCD_W - 2 * x, 12);
-        const segs = Math.floor(p.searchProgress * 12);
-        const seg = (LCD_W - 2 * x - 4) / 12;
-        for (let i = 0; i < segs; i++) g.fillRect(x + 2 + i * seg, y + 2, seg - 1.5, 8);
-        break;
-      }
-      case PhoneScreen.SearchResult: {
-        const r = p.result;
-        if (r && r.number > 0) {
-          line(formatArgs(t('sms.search.result_fmt'), String(r.number)));
-          y += 3;
-          line(r.answer, 22, 26);
-        } else {
-          line(t('sms.search.none'));
-        }
-        break;
-      }
-      case PhoneScreen.Ask:
-        line(t('sms.ask.prompt'));
-        field(p.input, 2);
-        line(t('sms.ask.price'), 12, 15);
-        balance();
-        notice();
-        break;
-      case PhoneScreen.Sent:
-        drawEnvelope(g, LCD_W / 2 - 18, y + 14, false, 2);
-        y += 52;
-        g.textAlign = 'center';
-        g.font = 'bold 15px ' + SANS;
-        g.fillText(t('sms.compose.sent'), LCD_W / 2, y);
-        break;
-      case PhoneScreen.Inbox: {
-        if (p.inbox.length === 0) { line(t('sms.inbox.empty')); break; }
-        const rows = 6;
-        const first = Math.max(0, Math.min(p.inboxIndex - 2, p.inbox.length - rows));
-        for (let i = first; i < Math.min(p.inbox.length, first + rows); i++) {
-          const m = p.inbox[i]!;
-          const selected = i === p.inboxIndex;
-          if (selected) g.fillRect(2, y - 1.5, LCD_W - 4, 21);
-          g.fillStyle = selected ? BG_CSS : INK_CSS;
-          g.strokeStyle = g.fillStyle;
-          drawEnvelope(g, x, y + 3.5, !m.read, 0.72);
-          g.font = 'bold 13px ' + SANS;
-          g.textAlign = 'left';
-          g.fillText(t(m.senderKey), x + 18, y + 2);
-          g.textAlign = 'right';
-          g.font = 'bold 10px ' + SANS;
-          g.fillText(clockText(s.clock.startClockMinutes + Math.trunc((m.at * s.clock.timeScale) / 60)), LCD_W - 5, y + 4);
-          g.fillStyle = INK_CSS;
-          g.strokeStyle = INK_CSS;
-          g.textAlign = 'left';
-          y += 23;
-        }
-        break;
-      }
-      case PhoneScreen.Message: {
-        const m = p.openMessage;
-        if (!m) break;
-        g.font = 'bold 11px ' + SANS;
-        g.fillText(clockText(s.clock.startClockMinutes + Math.trunc((m.at * s.clock.timeScale) / 60)), x, y);
-        y += 16;
-        line(m.text, 13, 17);
-        break;
-      }
-      case PhoneScreen.Calc: {
-        g.textAlign = 'right';
-        g.font = 'bold 17px ' + SANS;
-        const expr = p.calcExpr.replace(/\*/g, '\u00D7').replace(/\//g, '\u00F7').replace(/-/g, '\u2212');
-        g.fillText(expr.length > 0 ? expr : '0', LCD_W - 7, y + 5);
-        g.fillRect(x, y + 30, LCD_W - 2 * x, 1.5);
-        if (p.calcResult.length > 0) {
-          g.font = 'bold 22px ' + SANS;
-          g.fillText('= ' + p.calcResult, LCD_W - 7, y + 40);
-        }
-        g.textAlign = 'left';
-        y = LCD_H - 36;
-        line(t('sms.calc.help'), 11, 14);
-        break;
-      }
-      case PhoneScreen.Profile: {
-        const options: [string, boolean][] = [[t('sms.profile.ring'), !p.silent], [t('sms.profile.silent'), p.silent]];
-        for (const [label, on] of options) {
-          if (on) g.fillRect(2, y - 1.5, LCD_W - 4, 22);
-          g.fillStyle = on ? BG_CSS : INK_CSS;
-          g.strokeStyle = g.fillStyle;
-          g.lineWidth = 1.5;
-          g.beginPath();
-          g.arc(x + 7, y + 9.5, 5.5, 0, Math.PI * 2);
-          g.stroke();
-          if (on) {
-            g.beginPath();
-            g.arc(x + 7, y + 9.5, 2.7, 0, Math.PI * 2);
-            g.fill();
-          }
-          g.font = 'bold 14px ' + SANS;
-          g.fillText(label, x + 19, y + 2.5);
-          g.fillStyle = INK_CSS;
-          g.strokeStyle = INK_CSS;
-          y += 25;
-        }
-        break;
-      }
-      default: break;
-    }
   }
 }
 
@@ -612,31 +392,11 @@ function drawEnvelope(g: CanvasRenderingContext2D, x: number, y: number, filled:
   } else g.stroke();
 }
 
-function drawMuted(g: CanvasRenderingContext2D, x: number, y: number, scale = 1): void {
-  g.save();
-  g.translate(x, y);
-  g.scale(scale, scale);
-  g.beginPath();
-  g.moveTo(2, 10);
-  g.quadraticCurveTo(2, 0, 7, 0);
-  g.quadraticCurveTo(12, 0, 12, 10);
-  g.closePath();
-  g.fill();
-  g.fillRect(0, 10, 14, 2);
-  g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(-1, 13);
-  g.lineTo(15, -1);
-  g.stroke();
-  g.restore();
-}
-
-/** 二值化：离墨色近的像素全变墨色，其余全变底色——点阵屏只有两种颜色。 */
-function pixelate(g: CanvasRenderingContext2D, invert: boolean): void {
+function pixelate(g: CanvasRenderingContext2D): void {
   const img = g.getImageData(0, 0, LCD_W * LCD_RES, LCD_H * LCD_RES);
   const d = img.data;
-  const on = invert ? BG : INK;
-  const off = invert ? INK : BG;
+  const on = INK;
+  const off = BG;
   const mid = (BG[0] + BG[1] + BG[2] + INK[0] + INK[1] + INK[2]) / 2;
   for (let i = 0; i < d.length; i += 4) {
     const c = d[i]! + d[i + 1]! + d[i + 2]! < mid ? on : off;
@@ -682,11 +442,4 @@ function drawKeyAtlas(t: DynamicTexture): void {
   g.fillText('OK', 2 * 64 + 32, 3 * 64 + 34);
   g.fillRect(3 * 64 + 12, 3 * 64 + 28, 40, 8);
   t.update();
-}
-
-function paintAll(mesh: Mesh, color: Color3): void {
-  const n = mesh.getTotalVertices();
-  const data = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) data.set([color.r, color.g, color.b, 1], i * 4);
-  mesh.setVerticesData(VertexBuffer.ColorKind, data, false, 4);
 }

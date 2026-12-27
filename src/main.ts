@@ -7,7 +7,7 @@ import { ExamController } from './game/examController';
 import { ExamHud } from './game/examHud';
 import { HintOverlay } from './game/hintOverlay';
 import { Graphics } from './game/graphics';
-import { showMenu } from './game/menu';
+import { prepareMenu, showMenu } from './game/menu';
 import './style.css';
 import './menu.css';
 import './hud.css';
@@ -43,6 +43,7 @@ async function boot(): Promise<void> {
   const flash = document.getElementById('flash') as HTMLElement;
 
   const { table, data } = loadBundledData();
+  const prologue = prepareMenu(table);
   const problems = [...table.problems, ...data.problems, ...data.labels.problems];
   if (problems.length > 0) console.warn(problems);
 
@@ -84,7 +85,7 @@ async function boot(): Promise<void> {
     scares.blur();
     refreshGate();
   };
-  let trained = localStorage.getItem('night.trained') === '1';
+  let trained = localStorage.getItem('night.trained') === 'sms';
   scene.activeCamera = game.view.camera;
   const configure = () => {
     game.view.configure(graphics.quality);
@@ -157,7 +158,7 @@ async function boot(): Promise<void> {
   refreshGate();
   function rememberPractice() {
     trained = true;
-    localStorage.setItem('night.trained','1');
+    localStorage.setItem('night.trained','sms');
   }
 
   async function play(other: boolean) {
@@ -207,12 +208,12 @@ async function boot(): Promise<void> {
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('mousedown', (e) => {
-    // 左键 = 用准星点卷子上的翻题按钮；掏着手机时 = 点光标下的手机键。
+    // 掏着手机时，左键点击光标下的手机键。
     if (dragMode && game.phoneOut) {
       game.cursor.x = e.offsetX;
       game.cursor.y = e.offsetY;
     }
-    if (e.button === 0) game.click();
+    if (e.button === 0 && (!dragMode || game.phoneOut)) game.click();
   });
   document.addEventListener('mousemove', (e) => {
     if (game.paused) return;
@@ -225,6 +226,7 @@ async function boot(): Promise<void> {
     if (!game.paused) game.flip(e.deltaY > 0 ? 1 : -1);
   }, { passive: true });
   window.addEventListener('keydown', (e) => {
+    if (prologue.open) return;
     if (e.code === 'Backquote') { debug?.toggle(); return; }
     // 教学那一屏：H 开关（游玩中开它 = 暂停），ESC 关掉。它在游玩流程之外，所以先于 game.paused 判。
     if (e.code === 'KeyH') { e.preventDefault(); setHelp(!help.visible); return; }
@@ -255,7 +257,7 @@ async function boot(): Promise<void> {
     if (e.code === 'ArrowDown' || e.code === 'KeyS') game.flip(1);
     if (e.code === 'ArrowUp' || e.code === 'KeyW') game.flip(-1);
     const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
-    if (digit) game.select(parseInt(digit[1]!, 10) - 1);
+    if (digit && !e.repeat) game.select(parseInt(digit[1]!, 10) - 1);
   });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'KeyF') game.setDefense(false);

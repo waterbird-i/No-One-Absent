@@ -27,7 +27,7 @@ export class DebugOverlay {
     const g = s.gaze;
     const clock = s.clock;
     const p = s.patrol;
-    const phone = s.phone;
+    const phone = s.letters;
     const mm = Math.floor(clock.remainingGameSeconds / 60);
     const ss = Math.floor(clock.remainingGameSeconds % 60);
     this.el.textContent = [
@@ -42,10 +42,9 @@ export class DebugOverlay {
       'repel          ' + g.anomalyRepelProgress.toFixed(2) + '   aiming ' + g.isAimingAtAnomaly,
       'next gaze      ' + s.director.upcomingKind + ' in ' + s.director.secondsToNext.toFixed(1) + 's' + (s.director.isCueing ? '  CUE' : ''),
       'patrol         ' + (p ? p.state + '  susp ' + p.suspicion.toFixed(2) + '  rage ' + p.rage.toFixed(2) + '  at ' + p.x.toFixed(2) + ',' + p.z.toFixed(2) + (p.watchingPlayer ? '  WATCHING' : '') + (p.reading ? '  reading' : '') : 'none'),
-      'phone          ' + phone.screen + '  bal ' + phone.balanceText + '  batt ' + phone.battery.toFixed(2) + (phone.silent ? '  SILENT' : '  RING') + '  unread ' + phone.unread + '  pending ' + phone.pendingReplies,
-      'codes          ' + s.questions.map((_, i) => phone.codeFor(i)).join(' '),
+      'phone          row ' + (phone.row+1) + '  batt ' + phone.battery.toFixed(2) + '  received ' + phone.count,
       'clock          ' + mm + ':' + String(ss).padStart(2, '0') + ' left' + (clock.inListening ? '  LISTENING' : '') + '   tamper ' + s.tamper,
-      'score          ' + s.score + ' / ' + s.questions.length,
+      'filled         ' + s.questions.filter(q => q.selected >= 0).length + ' / ' + s.questions.length,
     ].join('\n');
   }
 }

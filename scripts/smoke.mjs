@@ -40,6 +40,26 @@ function check(name, ok, detail = '') {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Advance only the receiving timer in deterministic ending fixtures. The
+// opening scenario below exercises the same sequence with real frame timing.
+function fillRows(g, count, wrong=false, defend=true) {
+  const s=g.session;
+  for(let i=0;i<count;i++){
+    g.togglePhone();
+    s.letters.tick(2.6);
+    const choice='ABCD'.indexOf(s.letters.answer);
+    if(choice<0) throw new Error('No answer received on row '+(i+1));
+    g.togglePhone();
+    g.select((choice+Number(wrong))%4);
+    g.update(.05);
+    if(defend && s.rollCall?.active){
+      g.setDefense(true);
+      for(let j=0;j<20;j++)g.update(.1);
+      g.setDefense(false);
+    }
+  }
+}
+
 /** 轮询直到 fn() 为真或超时。 */
 async function until(what, fn, ms = 30000, step = 150) {
   const t0 = Date.now();
@@ -90,7 +110,7 @@ const problems = [];   // 控制台 error / 未捕获异常
 let vite, chrome, cdp, chromeProfile;
 
 async function main() {
-  console.log('A+ headless smoke (npm run smoke)\n');
+  console.log('Night exam · headless smoke (npm run smoke)\n');
 
   // SMOKE_URL 指向一个已经发出去的地址（比如 GitHub Pages）时，不构建也不起本地服务，
   // 直接把它当被测对象 —— 「上传成功」和「能玩」是两件事，这一步量的就是后者。
@@ -190,6 +210,7 @@ async function main() {
   const size = await evaluate('(() => { const c = document.getElementById("game"); return c.width + "x" + c.height; })()');
   check('game canvas has a non-zero size', !/^(0|1)x/.test(size), size);
   check('no errors during boot', problems.length === 0, problems.join(' | '));
+  await evaluate(`window.fillRows=(${fillRows.toString()});true`);
 
   if (!process.env.BENCH) {
     const down = (code) => ev('Input.dispatchKeyEvent',{type:'keyDown', code});
@@ -208,19 +229,13 @@ async function main() {
     await evaluate('window.__aplus.look(0,-520); true');
     await step('lower');
     await evaluate('window.__aplus.look(0,540); true');
-    await step('answer');
-    await tap('Digit2'); await step('flip');
-    await tap('KeyS'); await step('open');
-    await tap('Space'); await step('search');
-    await sleep(630);
-    const code=await evaluate('window.__aplus.session.phone.codeFor(1)');
-    await tap('Digit1'); await step('code');
-    await tap('Digit'+((Number(code[0])+1)%10));
-    check('typing the wrong code is recoverable',await evaluate('window.__aplus.practice.wrong && !window.__aplus.session.phone.input'));
+    await step('open');
+    await tap('Space'); await step('close');
+    check('practice received its first letter',await evaluate('window.__aplus.session.letters.hasRead(0)'));
     await sleep(160); await capture('practice-phone');
-    for(const d of code) await tap('Digit'+d);
-    await tap('Enter'); await step('close');
-    await tap('Space'); await step('defend');
+    await tap('Space'); await step('answer');
+    await tap('Digit2'); await step('flip');
+    await tap('KeyS'); await step('defend');
     await down('KeyF'); await sleep(430); await up('KeyF');
     check('releasing early resets the defense',await evaluate('window.__aplus.warning?.progress===0'));
     await evaluate('for(let i=0;i<90;i++) window.__aplus.update(.1); true');
@@ -230,7 +245,7 @@ async function main() {
     await down('Enter');
     await until('real paper',()=>evaluate('!window.__aplus.practice'),5000);
     await up('Enter');
-    check('real exam restores phone, answers and time',await evaluate('(()=>{ const g=window.__aplus;return !g.runComplete && !g.paused && g.session.phone.balanceText==="3.20" && g.session.questions.every(q=>q.selected<0) && g.session.clock.gameSeconds<5; })()'));
+    check('real exam restores phone, answers and time',await evaluate('(()=>{ const g=window.__aplus;return !g.runComplete && !g.paused && !g.session.letters.count && !g.session.filled && g.session.clock.gameSeconds<5; })()'));
     await evaluate('window.__aplus.restartRun(4242); true;');
   }
   // 无头里 requestPointerLock 不可靠，所以直接解除暂停（指针锁本身是浏览器行为，不是游戏逻辑）。
@@ -238,7 +253,70 @@ async function main() {
   await until('session running', () => evaluate('window.__aplus.session.phase === "running"'), 15000);
   check('session is running', true);
 
-  check('proctor is rigged', await evaluate('window.__aplus.teacher.root.getChildMeshes().some(m=>m.skeleton?.bones.length===11 && m.getTotalVertices()>1000)'));
+  check('hair and dress move with the proctor', await evaluate('["shen.dress","shen.hair","shen.filaments"].every(n=>window.__aplus.teacher.root.getChildMeshes().some(m=>m.name===n && m.skeleton?.bones.length>=17 && m.getTotalVertices()>1000))'));
+  check('hair layers have finite geometry and normalized bone weights',await evaluate(`(()=>{
+    const scene=window.__aplus.view.camera.getScene();
+    return ['shen.hair','shen.filaments'].every(name=>{
+      const mesh=scene.getMeshByName(name), count=mesh?.getTotalVertices();
+      if(!count)return false;
+      for(const kind of ['position','normal']){
+        const values=mesh.getVerticesData(kind);
+        if(values?.length!==3*count || !values.every(Number.isFinite))return false;
+      }
+      const w=mesh.getVerticesData('matricesWeights');
+      if(w?.length!==4*count || !w.every(v=>v>=0 && v<=1))return false;
+      for(let i=0;i<w.length;i+=4){
+        if(Math.abs(w[i]+w[i+1]+w[i+2]+w[i+3]-1)>1e-5)return false;
+      }
+      return true;
+    });
+  })()`));
+  check('hair cards have varying unit tangents and per-lock offsets',await evaluate(`(()=>{
+    const scene=window.__aplus.view.camera.getScene();
+    return ['shen.hair','shen.filaments'].every(name=>{
+      const mesh=scene.getMeshByName(name), flow=mesh?.getVerticesData('hairFlow');
+      if(!flow?.length || flow.length!==4*mesh.getTotalVertices() || !flow.every(Number.isFinite))return false;
+      let min=1,max=0,curves=false;
+      for(let i=0;i<flow.length;i+=4){
+        const x=flow[i],y=flow[i+1],z=flow[i+2],offset=flow[i+3];
+        if(Math.abs(x*x+y*y+z*z-1)>1e-4 || offset<0 || offset>1)return false;
+        if(x*flow[0]+y*flow[1]+z*flow[2]<.95)curves=true;
+        min=Math.min(min,offset);
+        max=Math.max(max,offset);
+      }
+      return curves && max-min>.01;
+    });
+  })()`));
+  check('portrait has depth and a ready skin texture',await evaluate(`(()=>{
+    const face=window.__aplus.view.camera.getScene().getMeshByName('shen.portrait');
+    if(!face?.material.diffuseTexture?.isReady() || !face.parent)return false;
+    const extent=face.getBoundingInfo().boundingBox.extendSize;
+    return extent.x>.05 && extent.y>.09 && extent.z>.085;
+  })()`));
+  check('hair ends settle independently after a turn',await evaluate(`(()=>{
+    const g=window.__aplus, teacher=g.teacher;
+    const rig=g.view.camera.getScene().getMeshByName('shen.hair').skeleton;
+    const ends=['endsL','endsR'].map(name=>rig.bones.find(b=>b.name===name));
+    const p={...g.pose,speed:0,reading:false,bodyYaw:0,lookYaw:0};
+    try {
+      teacher.update(0,p,true);
+      p.lookYaw=.7;
+      teacher.update(.1,p);
+      const early=ends.map(b=>b.getLocalMatrix().m[8]);
+      for(let i=0;i<45;i++)teacher.update(.05,p);
+      return Math.abs(early[0]-early[1])>.001 &&
+        ends.every((b,i)=>Math.abs(early[i])>.015 && Math.abs(b.getLocalMatrix().m[8])<.002);
+    } finally {teacher.update(0,g.pose,true);}
+  })()`));
+  check('window light and face bounce stay on separate surfaces',await evaluate(`(()=>{
+    const scene=window.__aplus.view.camera.getScene();
+    return ['shen.hair','shen.filaments','shen.dress','shen.portrait'].every(name=>{
+      const mesh=scene.getMeshByName(name), face=name==='shen.portrait';
+      const lights=mesh.lightSources.map(l=>l.name);
+      return lights.length<=mesh.material.maxSimultaneousLights &&
+        lights.includes('shen.window')===!face && lights.includes('shen.bounce')===face;
+    });
+  })()`));
   check('class shares body and head geometry', await evaluate('(()=>{const s=window.__aplus.room.students; return s.length>10 && s[1].head.sourceMesh===s[0].head && s[1].body.sourceMesh===s[0].body})()'));
   check('Blender desks instanced', await evaluate('window.__aplus.view.camera.getScene().getMeshByName("SchoolSet").thinInstanceCount>10'));
 
@@ -255,7 +333,7 @@ async function main() {
         const g=window.__aplus,s=g.view.camera.getScene(),e=window.__engine, t=[];
         const start=performance.now();
         let step=-1, calls=0, turns=0;
-        g.select(0); g.flip(1); g.select(1);
+        window.fillRows(g,2,false,false);
         const watch=s.onAfterRenderObservable.add(()=>{
           const now=performance.now(), sec=(now-start)/1000;
           t.push(now);
@@ -347,26 +425,23 @@ async function main() {
   await sleep(500);
   await capture('paper');
   console.log('[4/5] driving the core loop');
-  const before = await evaluate('(() => { const g = window.__aplus; return { code: g.session.phone.codeFor(0), balance: g.session.phone.balanceText, bars: g.session.phone.batteryBars }; })()');
-  check('question code on the paper is 4 digits', /^\d{4}$/.test(before.code), before.code);
-
-  // 搜题：空格掏出 → 1 → 题码四位 → 确认。拨号要 2.4 秒，必须一直掏着。
+  check('unread rows cannot be filled',await evaluate('(()=>{const g=window.__aplus;g.select(1);return g.session.filled===0;})()'));
   await evaluate('window.__aplus.togglePhone(); true;');
   check('space opened the phone', await evaluate('window.__aplus.phoneOut === true'));
-  await evaluate(`(() => { const g = window.__aplus; g.pressPhone('1'); for (const d of ${JSON.stringify(before.code)}) g.pressPhone(d); g.pressPhone('ok'); return true; })()`);
-  await until('the search bills the phone', async () => (await evaluate('window.__aplus.session.phone.balanceText')) !== before.balance, 12000);
+  await until('first text message', () => evaluate('window.__aplus.session.letters.storyNumber===1'),12000);
   await capture('phone');
-  const after = await evaluate('window.__aplus.session.phone.balanceText');
-  check('search connected and billed the phone', after === '2.70', `${before.balance} -> ${after}`);
+  check('received answer on phone',await evaluate('/^[A-D]$/.test(window.__aplus.session.letters.answer)'));
+  await evaluate('window.__aplus.pressPhone("down"); true;');
+  await until('second text message', () => evaluate('window.__aplus.session.letters.hasRead(1)'),12000);
   await evaluate('window.__aplus.togglePhone(); true;');
-  check('space put the phone away', await evaluate('window.__aplus.phoneOut === false'));
+  check('closing hides the answer', await evaluate('!window.__aplus.phoneOut && !window.__aplus.session.letters.answer'));
 
   // 翻题 + 作答 + 交卷。
-  await evaluate('window.__aplus.flip(1); window.__aplus.select(0); true;');
+  await evaluate('window.__aplus.select(0); true;');
   const answered = await evaluate('window.__aplus.session.questions.filter((q) => q.selected >= 0).length');
   check('picked an answer', answered >= 1, answered + ' answered');
   if (await evaluate('!!window.__aplus.session.rollCall')) {
-    await evaluate('window.__aplus.flip(1); window.__aplus.select(1); true;');
+    await evaluate('window.__aplus.select(1); true;');
     await until('roll call', () => evaluate('window.__aplus.session.rollCall.active'));
     await sleep(650);
     await capture('warning');
@@ -390,6 +465,7 @@ async function main() {
       await evaluate(`(() => {
         const g=window.__aplus;
         g.saved=g.update; g.update=()=>{};
+        document.getElementById('threat').hidden=true;
         const c=g.view.camera;
         c.rotation.set(0,Math.PI,0); c.fov=1.12;
         for(let i=0;i<50;i++)g.room.update(.06,{wallClockMinutes:0,lights:1,stare:1,eye:c.position});
@@ -399,16 +475,110 @@ async function main() {
       await capture('stare');
       await evaluate(`(()=>{
         const g=window.__aplus;
-        Object.assign(g.pose,{x:0,y:0,z:-.73,bodyYaw:.29,lookYaw:.29,lookPitch:.13,lean:0,reading:true,speed:.48,rage:0});
+        Object.assign(g.pose,{x:0,y:0,z:-.73,bodyYaw:.16,lookYaw:.06,lookPitch:.13,lean:0,reading:false,speed:.48,rage:0});
+        g.teacher.setWindowLight(1);
         const c=g.view.camera; g.savedPosition=c.position.clone(); c.position.set(0,1.24,1.7);
+        for(let i=0;i<60;i++)g.room.update(.06,{wallClockMinutes:0,lights:1,stare:0,eye:c.position});
         g.teacher.update(.12,g.pose,true); return true;
       })()`);
       await sleep(220); await capture('patrol');
-      await evaluate('window.__aplus.view.camera.position.copyFrom(window.__aplus.savedPosition); true;');
+      await evaluate('window.__aplus.pose.reading=true; window.__aplus.teacher.update(0,window.__aplus.pose,true);true');
+      await sleep(220); await capture('reading');
+      // A reverse angle from the lectern and a look toward the windows.
+      // Keep the normal in-game view and the art review angles distinct.
+      await evaluate(`(()=>{
+        const g=window.__aplus,c=g.view.camera;
+        g.caption.style.visibility='hidden';
+        c.position.set(0,1.16,-3.1); c.rotation.set(.075,-.2,0); c.fov=.96;
+        Object.assign(g.pose,{z:-.84,bodyYaw:Math.PI-.15,lookYaw:Math.PI,reading:false,speed:0});
+        g.teacher.update(.12,g.pose,true);return true;
+      })()`);
+      await sleep(300); await capture('moon');
+      await evaluate(`(()=>{
+        const c=window.__aplus.view.camera;
+        c.position.copyFrom(window.__aplus.savedPosition);
+        c.rotation.set(-.09,2.06,0); c.fov=1.12;return true;
+      })()`);
+      await sleep(300); await capture('windows');
+      await evaluate(`(()=>{
+        const g=window.__aplus,c=g.view.camera;
+        c.position.set(0,1.6,1.7);c.rotation.set(0,Math.PI,0);c.fov=.73;
+        Object.assign(g.pose,{z:.96,bodyYaw:-.66,lookYaw:-.66,lookPitch:.09,reading:false});
+        g.teacher.update(.1,g.pose,true);return true;
+      })()`);
+      await sleep(300);await capture('profile');
+      // The exposed side of the face from the player's end of the aisle.
+      await evaluate(`(()=>{
+        const g=window.__aplus,c=g.view.camera;
+        c.position.set(0,1.69,1.7);c.rotation.set(0,Math.PI,0);c.fov=.46;
+        Object.assign(g.pose,{z:.8,bodyYaw:.5,lookYaw:.5,lookPitch:.095,reading:false,speed:0});
+        g.teacher.update(0,g.pose,true);return true;
+      })()`);
+      await sleep(300);await capture('turn');
+      // Reverse portrait at the lectern, with window light on camera right.
+      await evaluate(`(()=>{
+        const g=window.__aplus,c=g.view.camera;
+        c.position.set(0,1.65,-3.1); c.rotation.set(0,0,0); c.fov=.318;
+        Object.assign(g.pose,{z:-.84,bodyYaw:Math.PI,lookYaw:Math.PI,lookPitch:.12,reading:false,speed:0});
+        g.teacher.update(0,g.pose,true);return true;
+      })()`);
+      await sleep(300);await capture('apparition');
+      if(process.env.SMOKE_MOTION){
+        // Record the actual skinned meshes in the engine, without HUD or
+        // scare flash. The camera stays fixed while she looks down and up.
+        const video=await evaluate(`(async()=>{
+          const g=window.__aplus, c=g.view.camera, p={...g.pose};
+          const scene=c.getScene(), canvas=scene.getEngine().getRenderingCanvas();
+          c.position.set(0,1.59,-3.1);c.fov=.397;
+          const stream=canvas.captureStream(30), chunks=[];
+          const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:6500000});
+          recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+          const stopped=new Promise(resolve=>recorder.onstop=resolve);
+          const ease=t=>.5-.5*Math.cos(Math.PI*Math.min(1,Math.max(0,t)));
+          const start=performance.now();
+          let last=start;
+          recorder.start();
+          await new Promise(resolve=>{
+            const frame=now=>{
+              const dt=Math.min(.08,(now-last)*.001), t=(now-start)*.001;
+              last=now;
+              const glance=ease((t-.3)/1.1)-ease((t-2)/1.05);
+              p.bodyYaw=Math.PI+.18*glance;
+              p.lookYaw=Math.PI+.61*glance;
+              p.reading=t>2.7 && t<3.92;
+              p.lookPitch=.12+.13*(ease((t-2.61)/.48)-ease((t-3.88)/.55));
+              g.teacher.update(dt,p);
+              g.room.update(dt,{wallClockMinutes:0,lights:1,stare:0,eye:c.position});
+              if(t<5.5)requestAnimationFrame(frame);else resolve();
+            };
+            requestAnimationFrame(frame);
+          });
+          recorder.stop();await stopped;
+          stream.getTracks().forEach(track=>track.stop());
+          const blob=new Blob(chunks,{type:'video/webm'});
+          const player=document.createElement('video');
+          const url=URL.createObjectURL(blob);
+          player.src=url;player.muted=true;
+          await player.play();
+          const info=[player.videoWidth,player.videoHeight];
+          player.pause();URL.revokeObjectURL(url);
+          const reader=new FileReader();
+          const data=await new Promise(resolve=>{reader.onload=()=>resolve(reader.result);reader.readAsDataURL(blob)});
+          return {data:data.split(',')[1],info};
+        })()`);
+        const clip=Buffer.from(video.data,'base64');
+        check('the hair motion clip decodes',clip.length>4096 && video.info.every(size=>size>0),video.info.join('x'));
+        writeFileSync(join(tmpdir(),'aplus-hair.webm'),clip);
+      }
+      await evaluate(`(()=>{
+        const g=window.__aplus,c=g.view.camera;
+        c.position.copyFrom(g.savedPosition);c.fov=1.12;return true;
+      })()`);
+      await evaluate('window.__aplus.caption.style.visibility=""; window.__aplus.view.camera.rotation.set(0,Math.PI,0); true;');
       for (const [name,rage,distance] of [['teacher',0,.68],['rage',1,.22]]) {
         await evaluate(`(() => {
           const g=window.__aplus, c=g.view.camera;
-          Object.assign(g.pose,{x:0,y:0,z:0,bodyYaw:0,lookYaw:0,lookPitch:0,lean:${rage}*.45,reading:false,speed:0,rage:${rage}});
+          Object.assign(g.pose,{x:0,y:0,z:0,bodyYaw:0,lookYaw:0,lookPitch:0,lean:${rage}*.45,reading:false,speed:0,rage:${rage},scare:${!!rage}});
           g.teacher.update(0,g.pose,true);
           const target=c.position.clone();target.z-=${distance};g.teacher.placeFaceAt(target);return true;
         })()`);
@@ -433,17 +603,78 @@ async function main() {
         !g.session.patrol.catches && g.paper.current===0 && g.session.questions[0].selected<0;
     })()`);
     check('teacher warning permits defense without forced camera or mark',defense);
+    const catchPose=await evaluate(`(()=>{
+      const g=window.__aplus,s=g.view.camera.getScene();
+      g.restartRun(4242);
+      const skin=s.getMeshByName('shen.portrait').material;
+      const tears=s.getMeshByName('shen.tears');
+      const calm=skin.diffuseTexture;
+      g.session.patrol.suspicion=1;
+      g.togglePhone();
+      let warned=false;
+      for(let i=0;i<145 && !tears.isVisible;i++){
+        if(g.warning?.kind==='teacher'){
+          if(skin.diffuseTexture!==calm)return false;
+          warned=true;
+        }
+        g.update(.05);
+      }
+      if(!warned || !g.inCatch || !tears.isVisible || skin.diffuseTexture===calm)return false;
+      const first=tears.getVerticesData('position').slice();
+      for(let i=0;i<10;i++)g.update(.05);
+      const second=tears.getVerticesData('position');
+      if(!second.every(Number.isFinite) || !second.some((n,j)=>Math.abs(n-first[j])>.015))return false;
+      g.saved=g.update;g.update=()=>{};
+      return true;
+    })()`);
+    check('only the catch close-up reveals bloodshot eyes and moving tears',catchPose);
+    if(catchPose) {
+      // The close-up freezes gameplay with all three surfaces in view. Inspect
+      // the linked effects during their actual draws, before the pass changes.
+      if(await evaluate('!window.__engine.isWebGPU')){
+        const missing=await evaluate(`(async()=>{
+          const scene=window.__aplus.view.camera.getScene();
+          const surfaces=['shen.hair','shen.filaments','shen.portrait'];
+          const results=await Promise.all(surfaces.map(name=>new Promise(resolve=>{
+            const mesh=scene.getMeshByName(name), hair=name!=='shen.portrait';
+            const finish=result=>{
+              clearTimeout(timer);
+              mesh.unregisterAfterRender(inspect);
+              resolve(result);
+            };
+            const inspect=()=>{
+              const linked=mesh.subMeshes.some(({effect})=>effect?.isReady() &&
+                effect.fragmentSourceCode.includes(hair?'vShenFlow':'shenPart') &&
+                (!hair || effect.getAttributeLocationByName('hairFlow')>=0));
+              if(linked)finish(null);
+            };
+            const timer=setTimeout(()=>finish(name),5000);
+            mesh.registerAfterRender(inspect);
+          })));
+          return results.filter(Boolean);
+        })()`);
+        check('WebGL close-up draws the hair and skin shaders',!missing.length,missing.join(', '));
+      }
+      if(process.env.SMOKE_SHOTS){await sleep(275);await capture('caught');}
+      check('ordinary gaze returns after the close-up',await evaluate(`(()=>{
+        const g=window.__aplus,s=g.view.camera.getScene();
+        g.update=g.saved;
+        for(let i=0;i<35 && g.inCatch;i++)g.update(.05);
+        return !g.inCatch && !s.getMeshByName('shen.tears').isVisible &&
+          s.getMeshByName('shen.portrait').material.diffuseTexture.name==='shen.calm';
+      })()`));
+    }
     const restrained=await evaluate(`(()=>{
       const g=window.__aplus, mode=document.getElementById('scares');
       mode.value='gentle';mode.dispatchEvent(new Event('change'));
       g.restartRun(4242);
-      g.select(1);g.flip(1);g.select(1);
+      window.fillRows(g,2,false,false);
       let visible=false;
       for(let i=0;i<85;i++){
         g.update(.1);
         visible ||= g.haunting.ghost.isEnabled();
       }
-      const pass = g.gentle && !visible && g.session.gaze.timesRecorded===1 &&
+      const pass = g.gentle && !visible && g.session.gaze.timesRecorded===1 && !g.view.camera.getScene().getMeshByName('shen.tears').isVisible &&
         document.getElementById('flash').style.opacity==='0';
       mode.value='normal';mode.dispatchEvent(new Event('change'));
       return pass;
@@ -455,7 +686,8 @@ async function main() {
   await until('a fresh round is running', () => evaluate('window.__aplus.session.phase === "running"'), 20000);
   // 交卷要求「按住 Enter 1.1 秒」且「正看着卷子」（examController.canSubmit）。
   // 被抓的那几秒会锁输入，所以循环里每一步都重新断言一次。
-  await evaluate('window.__aplus.look(0, 40); window.__aplus.setSubmitHeld(true); true;');
+  check('blank submission blocked', await evaluate('(()=>{const s=window.__aplus.session;s.submit();return s.phase==="running";})()'));
+  await evaluate('window.fillRows(window.__aplus,6,true); window.__aplus.look(0, 40); window.__aplus.setSubmitHeld(true); true;');
   let settled = false;
   let sawSubmitted = false;
   for (let i = 0; i < 40 && !settled; i++) {
@@ -475,22 +707,13 @@ async function main() {
 
   if (await evaluate('!!window.__aplus.session.rollCall')) {
     const endingIs = (ending) => evaluate('document.getElementById("verdict").textContent === window.__aplus.table.get("ui.ending.' + ending + '")');
-    check('blank submission leads to repeat', await endingIs('repeat'));
+    check('incorrect answers lead to repeat', await endingIs('repeat'));
     check('Tripo H2.5 desk clock loaded', await evaluate('window.__aplus.view.camera.getScene().getTransformNodeByName("deskClock").getChildMeshes().some(m => m.name === "TwinBellH25" && m.getTotalVertices() > 0)'));
     const escaped = await evaluate(`(() => {
       const g = window.__aplus;
       g.restartRun(4242);
       g.paused = false;
-      for (let i = 0; i < 6; i++) {
-        g.select(g.session.questions[i].correctIndex);
-        g.flip(1);
-        g.update(.05);
-        if (g.session.rollCall.active) {
-          g.session.breathingHeld = true;
-          for (let j = 0; j < 20; j++) g.update(.1);
-          g.session.breathingHeld = false;
-        }
-      }
+      window.fillRows(g,6);
       g.setSubmitHeld(true);
       for (let i = 0; i < 13; i++) g.update(.1);
       return g.runComplete && g.session.score === 6 && g.session.rollCall.escaped === 2;
@@ -498,16 +721,53 @@ async function main() {
     await until('ending screen', () => evaluate('window.__aplus.paused'), 5000);
     check('six correct answers lead to escape', escaped && await endingIs('escape'));
     await capture('escape');
+    const call = await evaluate(`(() => {
+      const g=window.__aplus;
+      g.restartRun(4242);g.paused=false;
+      window.fillRows(g,9);
+      g.togglePhone();
+      g.pressPhone('ok');
+      for(let i=0;i<45 && !g.runComplete;i++)g.update(.1);
+      return g.session.calledBack && g.session.score===9;
+    })()`);
+    await until('call ending',()=>evaluate('window.__aplus.paused'),8000);
+    check('nine rows and a call reach the rescue ending', call && await endingIs('perfect'));
+    await capture('rescue');
     const retry = await evaluate(`(() => {
       const g = window.__aplus;
       g.restartRun(4242);
       g.paused = false;
-      for (let i = 0; i < 9; i++) {g.select(0); g.flip(1);}
-      for (let i = 0; i < 360 && g.run.attempt === 1; i++) g.update(.1);
+      for (let i = 0; i < 600 && g.run.attempt === 1; i++) {
+        if(!g.warning && !g.inCatch && g.session.filled<8) window.fillRows(g,1,false,false);
+        else g.update(.1);
+      }
       return !g.runComplete && g.run.totalDeaths === 1 && g.run.attempt === 2 &&
         g.run.year < g.run.startYear && g.session.gaze.timesRecorded === 0;
     })()`);
     check('missing three calls restarts the exam in an earlier year', retry);
+    check('reading lowers the eyelids and looking up restores the glints',await evaluate(`(()=>{
+      const g=window.__aplus, teacher=g.teacher, scene=g.view.camera.getScene();
+      const lids=scene.getMeshByName('shen.lids'), skin=scene.getMeshByName('shen.portrait').material;
+      const pose={...g.pose,reading:true,scare:false,speed:0,rage:0};
+      try {
+        teacher.update(0,pose,true);
+        const calm=skin.diffuseTexture;
+        if(!lids?.isVisible || teacher.pupils.isVisible || !calm?.isReady())return false;
+        const lowered=lids.getVerticesData('position').slice();
+        pose.reading=false;
+        // Allow a spontaneous blink to finish before requiring the eyes to reopen.
+        let moved=false;
+        for(let i=0;i<30;i++){
+          teacher.update(.05,pose);
+          if(skin.diffuseTexture!==calm)return false;
+          if(!lids.isVisible)return moved && teacher.pupils.isVisible;
+          const points=lids.getVerticesData('position');
+          if(!points.every(Number.isFinite))return false;
+          moved ||= points.some((value,j)=>value!==lowered[j]);
+        }
+        return false;
+      } finally { teacher.update(0,g.pose,true); }
+    })()`));
   }
   const fps = await evaluate('window.__aplus.view.camera.getScene().getEngine().getFps()');
   check('render loop is running', fps > 0, fps.toFixed(1) + ' fps');

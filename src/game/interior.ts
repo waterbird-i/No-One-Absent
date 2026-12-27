@@ -1,68 +1,109 @@
 import {
-  Color3, DynamicTexture, PointLight, ImportMeshAsync, Matrix, Mesh, MeshBuilder, StandardMaterial, Vector3, type Scene
+  Color3, DynamicTexture, PointLight, ImportMeshAsync, Matrix, Mesh, MeshBuilder, StandardMaterial, Vector3, VertexBuffer, type Scene
 } from '../babylon';
 import { DeterministicRng, type ClassroomLayout } from '../core';
 import { hex } from './lowpoly';
+import { hangCurtains } from './curtains';
+import { furnitureGrain, patina } from './roomTextures';
 
 export async function furnish(scene: Scene, layout: ClassroomLayout, cast: (part: Mesh) => void) {
   const {meshes} = await ImportMeshAsync(import.meta.env.BASE_URL + 'furniture.glb', scene);
   const m = meshes.find(p => p.name === 'SchoolSet') as Mesh;
   const paint = new StandardMaterial('room.enamel',scene);
-  paint.specularColor = hex('#363330');
+  paint.specularColor = hex('#78948c');
+  paint.diffuseTexture = furnitureGrain(scene);
+  paint.specularPower = 22;
   paint.backFaceCulling = false;
-  paint.emissiveColor = hex('#120f0c');
+  paint.emissiveColor = hex('#0b0f0d');
   m.material = paint;
   m.isPickable = false;
   m.receiveShadows = true;
   m.parent = null;
   m.rotationQuaternion = null;
+  // Retain the shared furniture geometry. A second set of vertex tints
+  // brings out the exposed timber at the bevels and darkens the desk cavity.
+  const positions=m.getVerticesData(VertexBuffer.PositionKind)!;
+  const colors=m.getVerticesData(VertexBuffer.ColorKind)!;
+  const step=colors.length/m.getTotalVertices();
+  for(let i=0;i<m.getTotalVertices();i++){
+    const x=positions[3*i],y=positions[3*i+1],z=positions[3*i+2];
+    const wood=colors[step*i]>colors[step*i+2]*1.25;
+    const edge=wood && ((y>.739 && y<.77 && (Math.abs(x)>.297 || Math.abs(z)>.207)) || (y>.871 && z>.56));
+    const shadow=Math.min(1,.53+1.08*y)*(y>.61 && y<.721 ? .64 : 1);
+    colors[step*i]=colors[step*i]*shadow+(edge ? .21 : 0);
+    colors[step*i+1]=colors[step*i+1]*shadow+(edge ? .21 : 0);
+    colors[step*i+2]=colors[step*i+2]*shadow+(edge ? .18 : 0);
+  }
+  m.setVerticesData(VertexBuffer.ColorKind,colors,false,step);
   // Blender +Y is towards the board, Babylon +Z towards the back wall.
   const poses = [];
+  const varnish:number[]=[];
   for (let r=0;r<layout.rows.length;r++) for (let c=0;c<layout.cols.length;c++) {
     const d = layout.desk(c,r);
     const a = layout.isEmptySeat(c,r) ? .14 : layout.isPlayerSeat(c,r) ? 0 : .014*Math.sin(6*c+2*r);
     const pose = Matrix.RotationY(a);
     pose.setTranslationFromFloats(d.x,0,d.z);
     poses.push(pose);
+    const tone=.8+.35*(d.x/3)+.08*Math.sin(c*7.1+r*2.36);
+    varnish.push(tone*1.03,tone*(1+.027*d.x),tone*(1+.09*d.x),1);
   }
   m.thinInstanceAdd(poses);
+  m.thinInstanceSetBuffer('instanceColor',new Float32Array(varnish),4,true);
   m.freezeWorldMatrix();
   cast(m);
 }
 
 // One baked stain atlas for all the plaster panels. No per-frame texture uploads.
 function plaster(scene:Scene) {
-  const tex = new DynamicTexture('plaster',{width:1536,height:512},scene,true);
+  const tex = new DynamicTexture('plaster',{width:1536,height:768},scene,true);
   const g = tex.getContext() as CanvasRenderingContext2D;
   const r = new DeterministicRng(713);
   const gradient = g.createLinearGradient(0,0,0,512);
-  for (const [y,color] of [[0,'#424238'],[.18,'#847e64'],[.73,'#9c9880'],[1,'#756553']] as const) gradient.addColorStop(y,color);
+  for (const [y,color] of [[0,'#242d2b'],[.18,'#818c80'],[.73,'#999e8d'],[1,'#615f4f']] as const) gradient.addColorStop(y,color);
   g.fillStyle=gradient;
   g.fillRect(0,0,1536,512);
+  const green = g.createLinearGradient(0,512,0,768);
+  green.addColorStop(0,'#182c28');
+  green.addColorStop(.07,'#3a6154');
+  green.addColorStop(.7,'#2e5046');
+  green.addColorStop(1,'#101818');
+  g.fillStyle=green;
+  g.fillRect(0,512,1536,256);
+  patina(g,1536,768,r,.6);
   for (let i=0;i<420;i++) {
-    const x=r.next(1536), y=r.next(512), rad=8+r.next(150);
+    const x=r.next(1536), y=r.next(768), rad=8+r.next(150);
     const wash=g.createRadialGradient(x,y,0,x,y,rad);
-    wash.addColorStop(0,i%3?'#211a0d21':'#e8f9f51b');
+    wash.addColorStop(0,i%3?'#13252136':'#f3f9df18');
     wash.addColorStop(1,'#20211000');
     g.fillStyle=wash;
     g.fillRect(x-rad,y-rad,rad*2,rad*2);
   }
   for(let i=0;i<1800;i++){
     const y=r.next(2) ? r.next(23) : 493+r.next(19);
-    g.fillStyle=i%3?'#13090120':'#71603c66';
+    g.fillStyle=i%3?'#0a17132c':'#5f5c444b';
     g.fillRect(r.next(1536),y,r.next(10)+1,Math.pow(r.nextFloat(),5)*155*(y<100?1:-1));
   }
-  for(let i=0;i<28;i++){
-    let x=r.next(1536),y=r.next(410);
-    g.strokeStyle='#1a100595';
+  for(let i=0;i<47;i++){
+    let x=r.next(1536),y=r.next(690);
+    g.strokeStyle='#10140e95';
     g.lineWidth=.6+r.nextFloat();
     g.beginPath();g.moveTo(x,y);
     for(let k=0;k<10;k++){ x+=r.next(13)-6;y+=r.next(12);g.lineTo(x,y); }
     g.stroke();
   }
-  for(let i=0;i<26000;i++){
+  // Flaking latex paint, with a pale, lifted edge below each dark chip.
+  for (let i=0;i<280;i++) {
+    const cx=r.next(1536), cy=512+Math.pow(r.nextFloat(),2)*250;
+    const s=1+r.nextFloat()**3*12;
+    for(let j=0;j<18;j++){
+      const x=cx+(r.nextFloat()-.5)*3*s, y=cy+(r.nextFloat()-.5)*s;
+      g.fillStyle=j%4?'#08110f7d':'#d6c69985';
+      g.fillRect(x,y,1+r.nextFloat()*s,1+r.nextFloat()*s*.6);
+    }
+  }
+  for(let i=0;i<34000;i++){
     g.fillStyle=i%2?'#19171647':'#d8e1bb40';
-    g.fillRect(r.next(1536),r.next(512),r.next(3)+1,1);
+    g.fillRect(r.next(1536),r.next(768),r.next(3)+1,1);
   }
   tex.update();
   const m = new StandardMaterial('plaster',scene);
@@ -73,10 +114,23 @@ function plaster(scene:Scene) {
 
 export function wear(scene:Scene) {
   const mat=plaster(scene);
-  const wall=(x:number,y:number,z:number,w:number,h:number,angle:number)=>{
+  const wall=(x:number,y:number,z:number,w:number,h:number,angle:number,from=2,to=510)=>{
     const p=MeshBuilder.CreatePlane('wall.wear',{width:w,height:h},scene);
     p.position.set(x,y,z);
     p.rotation.y=angle;
+    const uv=p.getVerticesData(VertexBuffer.UVKind)!;
+    const tint:number[]=[];
+    for (let i=0;i<uv.length;i+=2) {
+      // Vary the texture crop on the narrow wall strips between windows.
+      if (w<1) uv[i]=(z+4.5+w*(uv[i]-.5))/9;
+      const lateral=x+(uv[i]-.5)*w*Math.cos(angle);
+      const bounce=Math.max(0,(lateral+4)/8);
+      const lift=.56+.88*bounce;
+      tint.push(lift*(1-.06*bounce),lift*(1+.03*bounce),lift*(1+.15*bounce),1);
+      uv[i+1]=1-(to-uv[i+1]*(to-from))/768;
+    }
+    p.setVerticesData(VertexBuffer.UVKind,uv);
+    p.setVerticesData(VertexBuffer.ColorKind,tint,false,4);
     p.material=mat;
     p.receiveShadows=true;
     p.isPickable=false;
@@ -84,30 +138,36 @@ export function wear(scene:Scene) {
     return p;
   };
   const panels=[wall(0,2.06,-4.496,8,2.28,Math.PI),wall(0,2.06,4.496,8,2.28,0),
-    wall(-3.996,2.06,0,9,2.28,-Math.PI/2),wall(3.996,2.85,0,9,.7,Math.PI/2)];
-  for(const z of [-4,-1.3,1.3,4]) panels.push(wall(3.996,1.71,z,.8,1.58,Math.PI/2));
+    wall(-3.996,2.06,0,9,2.28,-Math.PI/2),wall(3.996,2.85,0,9,.7,Math.PI/2,2,157),
+    wall(0,.45,-4.476,8,.9,Math.PI,514,766),wall(0,.45,4.476,8,.9,0,514,766),
+    wall(-3.976,.45,0,9,.9,-Math.PI/2,514,766),wall(3.976,.45,0,9,.9,Math.PI/2,514,766)];
+  for(const z of [-4,-1.3,1.3,4]) panels.push(wall(3.996,1.7,z,.8,1.6,Math.PI/2,158,510));
+  const ceiling=wall(0,3.195,0,8,9,0,43,463);
+  ceiling.unfreezeWorldMatrix();
+  ceiling.rotation.x=-Math.PI/2;
+  panels.push(ceiling);
   const walls = Mesh.MergeMeshes(panels,true,true)!;
   walls.receiveShadows=true;
   walls.freezeWorldMatrix();
   walls.isPickable=false;
 
 
-  // A soft, off-axis light from the corridor falls across the podium.
-  const red = new DynamicTexture('exit.halo',{width:256,height:256},scene,true);
-  const h=red.getContext() as CanvasRenderingContext2D;
+  const breeze = hangCurtains(scene);
+  const glow = new DynamicTexture('exit.halo',{width:256,height:256},scene,true);
+  const h=glow.getContext() as CanvasRenderingContext2D;
   const fall=h.createRadialGradient(128,128,0,128,128,128);
-  fall.addColorStop(0,'#ff4222ed');
-  fall.addColorStop(.25,'#d927159f');
-  fall.addColorStop(1,'#9b100000');
-  h.fillStyle=fall;h.fillRect(0,0,256,256);red.hasAlpha=true;red.update();
+  fall.addColorStop(0,'#b9ece1c4');
+  fall.addColorStop(.25,'#62b5aa8f');
+  fall.addColorStop(1,'#31656500');
+  h.fillStyle=fall;h.fillRect(0,0,256,256);glow.hasAlpha=true;glow.update();
   const spill = new StandardMaterial('corridor',scene);
-  spill.emissiveTexture=red;spill.opacityTexture=red;spill.alpha=.55;spill.disableLighting=true;
+  spill.emissiveTexture=glow;spill.opacityTexture=glow;spill.alpha=.32;spill.disableLighting=true;
   spill.backFaceCulling=false;
   const warning=MeshBuilder.CreatePlane('failingLight',{width:1.95,height:1.78},scene);
   warning.rotation.y=-Math.PI/2;
   warning.position.set(-3.87,1.55,-3.75);
   warning.material=spill;warning.isPickable=false;
-  const glass=MeshBuilder.CreatePlane('redGlass',{width:.31,height:.43},scene);
+  const glass=MeshBuilder.CreatePlane('corridorGlass',{width:.31,height:.43},scene);
   glass.rotation.y=-Math.PI/2;
   glass.position.set(-3.891,1.55,-3.75);
   const lamp=new StandardMaterial('backlit',scene);
@@ -118,9 +178,9 @@ export function wear(scene:Scene) {
   const strip = new DynamicTexture('transom', {width: 768, height: 384}, scene, true);
   const glassArt = strip.getContext() as CanvasRenderingContext2D;
   const shade = glassArt.createLinearGradient(0,0,0,384);
-  shade.addColorStop(0,'#6e3530');
-  shade.addColorStop(.36,'#fff6cc');
-  shade.addColorStop(1,'#c66750');
+  shade.addColorStop(0,'#245051');
+  shade.addColorStop(.36,'#d4f5e5');
+  shade.addColorStop(1,'#3e6c65');
   glassArt.fillStyle=shade;
   glassArt.fillRect(0,0,768,384);
   glassArt.fillStyle='#120d17';
@@ -204,25 +264,28 @@ export function wear(scene:Scene) {
   drizzle.isPickable=false;
 
   // Spill light over the lectern and across the proctor's face.
-  const lectern = new PointLight('lectern',new Vector3(1.04,2.6,-2.53),scene);
-  lectern.diffuse=hex('#c4e9df');
-  lectern.specular=hex('#566666');
-  lectern.range=3.48;
+  const lectern = new PointLight('lectern',new Vector3(1.3,2.67,-2.53),scene);
+  lectern.diffuse=hex('#ace7e1');
+  lectern.specular=hex('#596966');
+  lectern.range=3.7;
   for (const mesh of [glass,warning,drizzle]) mesh.freezeWorldMatrix();
   let t=0;
-  return (dt:number,level:number,dread:number,fast:boolean)=>{
+  let hallPower=1;
+  return (dt:number,level:number,dread:number,fast:boolean,hallDark=false)=>{
     t+=dt;
+    breeze(t,level,fast);
     rain.vOffset=(t*.69)%1;
     rain.uOffset=(t*.083)%1;
-    lectern.intensity=level*(1.16+.06*Math.sin(t*2.1)-.34*dread);
+    lectern.intensity=.54+level*(.46+.027*Math.sin(t*2.1)-.33*dread);
     cloud.position.set(.08*Math.sin(t*.55),.055*Math.cos(t*.81),.11*Math.sin(t*.3));
     cloud.isVisible=!fast;
     drizzle.isVisible=!fast;
     m.alpha=.42*level;
     const creep = Math.max(0,Math.cos(.39*t+2.02));
     strip.uOffset=(.323*Math.max(dread,creep*creep*creep*creep));
-    const redLight=.74+.11*Math.sin(t*1.01)+.05*Math.sin(t*4)+.4*dread;
-    lamp.emissiveColor.set(redLight,.205-.104*dread,.114-.07*dread);
-    spill.alpha=redLight*.76;
+    hallPower += ((hallDark ? 0 : 1)-hallPower)*(1-Math.exp(-8*dt));
+    const transom=hallPower*(.12+level*(.48+.045*Math.sin(t*1.01)+.03*Math.sin(t*4)-.25*dread));
+    lamp.emissiveColor.set(.8*transom,transom,.98*transom);
+    spill.alpha=transom*.46;
   };
 }

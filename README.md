@@ -1,32 +1,33 @@
-# 《A+》工程仓 —— 内容 / 数据 / 游戏代码 / 工具
+# 《无人缺考》 · 第七中学夜考
 
-**Babylon.js 9 + TypeScript + Vite** 的网页游戏（默认 WebGL，可选 WebGPU）。实现计划见 Obsidian `游戏/A+/实现路线图.md`（M0–M5，决策 #37–#41；#41 = 引擎由 Unity 改为 Babylon.js）；当前玩法以 `游戏/A+/v4 修订：手机解题 × 巡逻监考.md` 为准（决策 #42–#54）。
+使用 **Babylon.js 9 + TypeScript + Vite** 的第一人称校园恐怖网页游戏（默认 WebGL，可选 WebGPU）。原项目名为《A+ · 夜考》。
 
-在一场没有人敢出声的考试里答对 6 道题。你可以用翻盖手机搜题，也可以听脚步、看老师的动作，等她低头时再行动。听到敲桌声就留意屏幕上的倒计时。
+二十年前，你替同桌林禾答了声“到”。如今，失物袋里那部翻盖手机收到了她发来的九条短信。回到第四排，听脚步，看老师的动作，趁她低头时读信。答案只出现在手机上。
 
-
-## 本地开发版《A+ · 夜考》
+## 本地运行
 
 Windows 在仓库根目录双击 **Play.cmd**，浏览器会打开本机预览。保持命令窗口开启，关闭后服务停止。脚本优先使用已有 dist，开发时用 npm run dev，修改后请 npm run build 刷新成品。推荐桌面版 Chrome 或 Edge，键鼠操作，有突然声响、惊吓和闪光。
 
 ### 第一次进考场
 
-在首页选择「考前演练」。这份独立试卷可以无限练习，没有贴脸惊吓，练习时不走考试时间。跟着左上角完成抬头和低头、作答、翻题、搜题、屏息与交卷。完成后自动换成正式试卷，话费、电量、时间和记名全部重置。按 G 可以跳过，之后仍可从主菜单重练。按 H 随时查看操作手册，Esc 暂停。
+点首页「序幕　拆开失物袋」查看前情，也可以直接选择「考前演练」。演练使用独立答题卡，没有贴脸惊吓，不计时。跟着左上角的提示完成抬头和低头、开盖读信、填涂、换行、屏息与交卷。完成后自动正式开考。按 G 可跳过演练，之后仍能重练。按 H 查看操作手册，Esc 暂停。
 
 | 场景 | 操作 |
 | --- | --- |
-| 看卷子 | 移动鼠标低头，用 1–4 选择 A–D，滚轮或 W / S 翻题。鼠标不能锁定时，按住左键拖动 |
-| 搜题 | 空格打开手机，按 1 输入卷面四位题码，Enter 确认。结果出现后再按空格收起手机 |
+| 视角 | 移动鼠标抬头或低头。鼠标不能锁定时，按住左键拖动 |
+| 读信 | 按空格看当前行的短信，↑ / ↓ 切换行。行号与答案先出现，正文稍后显示。收机后可再打开重读 |
+| 填涂 | 空格合盖，低头用 1–4 选择 A–D。只有收到对应短信的行才能填。正式考试自动移到下一空行，滚轮或 W / S 可换行改涂 |
 | 预警 | 看见红色倒计时，立即按住 F 1.8 秒。系统会收手机并低头，进度条填满后松开。提前松开会清空进度 |
-| 交卷 | 低头按住 Enter 1.1 秒。预警或屏息期间不能交卷，考试时间耗尽自动收卷 |
+| 交卷 | 至少填六行后，低头按住 Enter 1.1 秒。预警或屏息期间不能交卷，时间耗尽自动收卡 |
+| 最后点名 | 填满九行，考试暂停计时。可以合盖交卷，或开盖按 Enter 回拨 0601 |
 
-巡考、瞪视、异视和听力违规会给出 4 秒的反应时间，点名则依次为 8、7.35 和 6.7 秒。点名最初 3.2 秒不会出现人偶，按住 F 能打断它的靠近。异视也可以抬头对准那双白眼睛，连续直视 1.5 秒。每次只会有一种预警，超时记名一次。若不想体验跳吓，在首页或暂停菜单选择「无跳吓」，依然需要及时防御，但不会有贴脸、惊吓音效和强闪光。
+巡考、瞪视和异视会给出 4 秒的反应时间，点名则依次为 8、7.35 和 6.7 秒。点名最初 3.2 秒不会出现人偶，按住 F 能打断它的靠近。异视也可以抬头对准那双白眼睛，连续直视 1.5 秒。每次只会有一种预警，超时记名一次。若不想体验跳吓，在首页或暂停菜单选择「无跳吓」，依然需要及时防御，但不会有贴脸、惊吓音效和强闪光。
 
 ### 维护记录
 
 本地开发起点为 2026-09-24 的 4659e04。原版有完整的考场循环、数据校验、CI、Pages 和浏览器冒烟测试，首轮校验为 106 项单测通过。原来正常提交、空卷和最后一次留级都回到开始菜单。夜考增加成绩与结局页、低头屏息、可见的记名次数、夜间光照、桌面道具、启动器和 Windows 冒烟支持。当前仍为单考场，重新加载页面不会保存进度。
 
-答到第 2、5、8 题可提前触发点名。首次计时 24 秒，后续间隔 55 秒，遇到其他威胁会顺延。同场记名三次会重考，年份倒退。答对不足 6 题为补考，达标准予离场，无死亡无记名满分为隐藏结局，第 5 次死亡为永久留校。
+已填数量达到 2、5、8 行可提前触发点名。首次计时 24 秒，后续间隔 55 秒，遇到其他威胁会顺延。同场记名三次会重考，年份倒退。答对不足六行为补考，达标准予离场。达标并回拨可触发另一结局。第五次死亡为永久留校。
 
 ### 画质和排查卡顿
 
@@ -40,15 +41,18 @@ Windows 在仓库根目录双击 **Play.cmd**，浏览器会打开本机预览�
 
 ### 监考与教室
 
-[考前演练](Docs/night-exam/drill.jpg) · [点名预警](Docs/night-exam/warning.jpg) · [考场视角](Docs/night-exam/room.jpg) · [监考与同学](Docs/night-exam/patrol.jpg) · [试卷](Docs/night-exam/paper.jpg) · [点名](Docs/night-exam/ghost.jpg)
+[转头查册实机短片](Docs/no-absences-v6/hair.webm) · [斜侧近景](Docs/no-absences-v6/turn.jpg) · [半身像](Docs/no-absences-v6/apparition.jpg) · [近景](Docs/no-absences-v6/teacher.jpg) · [侧脸](Docs/no-absences-v6/profile.jpg) · [过道巡考](Docs/no-absences-v6/patrol.jpg) · [查阅红册](Docs/no-absences-v6/reading.jpg) · [讲台反看](Docs/no-absences-v6/moon.jpg) · [被抓时的镜头（含血泪）](Docs/no-absences-v6/caught.jpg) · [惊吓特写（含血泪）](Docs/no-absences-v6/rage.jpg)
 
-截图来自本地浏览器渲染。巡考、全班回头和近景使用测试脚本固定角色动作和相机，方便逐次对比。
+以上为浏览器实机截图。设置 `$env:SMOKE_SHOTS='1'` 后运行 `npm run smoke`，截图保存在 `$env:TEMP` 下的 `aplus-*.jpg`。被抓时的镜头通过错过预警触发，其他图为固定动作和机位的效果检查。同时设置 `$env:SMOKE_MOTION='1'` 可录制固定机位的转头和查册动作，保存到 `$env:TEMP/aplus-hair.webm`。历史对照见[第五版](Docs/no-absences-v5)、[第四版](Docs/no-absences-v4)、[第三版](Docs/no-absences-v3)、[第二版](Docs/no-absences-v2)、[第一版](Docs/no-absences)和[原版夜考](Docs/night-exam)。
 
-- [监考老师](https://studio.tripo3d.ai/zh/workspace/generate/e2523f9b-0f9a-4c94-9011-1647afe32d1d)和[同学](https://studio.tripo3d.ai/zh/workspace/generate/b96af1bb-b25d-4aac-a409-16852e408667)使用 Tripo H2.5 生成。原件为 `models/teacher-source.glb` 和 `models/student-source.glb`，Blender 工程与网页模型分别位于 `models` 和 `public`。两件免费版角色素材仅用于非商业用途，商用前需另行取得授权或替换。
-- Blender 整理朝向、压缩贴图、减少面数，移除同学模型自带的桌椅并修补衣物。网页端在 `src/game/characters.ts` 绑定监考骨骼，控制步态、俯身、视线、记名册和异常面孔。全班共用一个坐姿体型和贴图，使用不同发型和头部动作。
-- `models/classroom.blend` 是独立课桌椅组合。完整教室按 `ClassroomLayout` 实时布置。墙面、地面接触阴影、窗雨、浮尘、讲台灯和走廊警示灯由 `src/game/interior.ts` 与 `src/game/classroom.ts` 生成。
+- 沈老师在浏览器中实时建模。`src/game/portrait.ts` 生成脸部曲面、共用边缘曲线的可动眼睑和睫毛和贴合脸颊的动态血泪。`src/game/complexion.ts` 以本项目用 ImageGen 生成的手绘风贴图 `public/shen-ivory.png` 为底图，分别缓存常态与惊吓两种面容。替换贴图时需同步校准 `faceU`、`faceV` 和眼白区域。第二版贴图 `public/shen-skin.png` 不再加载。`src/game/shen.ts` 生成底层发束、分簇的半透明碎发、暗花长裙、手指和红册。`src/game/characters.ts` 用 17 根骨骼控制迈步、歪头、查册与两侧刘海的分合，左右发尾随动作分别延迟摆动。
+- 默认 WebGL 使用 `src/game/shenMaterials.ts` 扩展 Babylon 标准材质。每个发片顶点的 `hairFlow.xyz` 保存发根到发梢的单位切线，蒙皮后随骨骼旋转。`hairFlow.w` 为每束稳定的高光偏移。发片疏密和透明边缘使用程序绘制的图集。两层高光参考 [Scheuermann 的实时毛发着色方法](https://history.siggraph.org/wp-content/uploads/2022/12/2004-Talks-Scheuermann_Practical-Real-Time-Hair-Rendering-and-Shading.pdf)，发片分组参考 [Epic 的发片与引导线说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-cards-and-meshes-for-grooms-in-unreal-engine)。
+- 面部根据受光调整明暗交界处的色温，灵感来自 [Riot 的角色着色解析](https://www.riotgames.com/en/news/valorant-shaders-and-gameplay-clarity)。刘海投影用头部局部坐标近似，`shenPart` 与前发骨骼使用同一开合量。可选的 WebGPU 渲染路径保留新几何和纹理，回退到标准材质和固定刘海遮蔽。
+- `src/game/examController.ts` 只在被抓后切入特写或死亡扑脸时启用血丝和血泪。巡考、预警、特写结束后的瞪视和「无跳吓」模式都使用正常面容。眼神和受光随课堂状态变化。
+- [旧版监考老师](https://studio.tripo3d.ai/zh/workspace/generate/e2523f9b-0f9a-4c94-9011-1647afe32d1d)和[同学](https://studio.tripo3d.ai/zh/workspace/generate/b96af1bb-b25d-4aac-a409-16852e408667)由 Tripo H2.5 生成。原件为 `models/teacher-source.glb` 和 `models/student-source.glb`。游戏仍加载 `public/student.glb`，全班共用坐姿体型和贴图。`models/teacher.blend` 与 `public/teacher.glb` 保留作旧版备份。两件免费版角色素材仅用于非商业用途，商用前需另行取得授权或替换。
+- `models/classroom.blend` 是独立课桌椅组合。完整教室按 `ClassroomLayout` 实时布置。墙体、桌面、雨窗、浮尘和灯光由 `src/game/interior.ts`、`src/game/roomTextures.ts` 与 `src/game/classroom.ts` 生成。地面窗影、老师的投影和纱帘使用 `src/game/curtains.ts` 中的月光方向参数。
 
-重建时先备份手改的同名 Blender 文件，以下命令会重新导出模型。将 blender 替换为本机 Blender 4.5 可执行文件，首次运行解码工具需要联网。
+以下命令重新导出旧版监考老师、同学和课桌椅。修改当前沈老师时，直接编辑上面的 TypeScript 源文件并运行 `npm run build`。重建旧模型时先备份手改的同名 Blender 文件，将 blender 替换为本机 Blender 4.5 可执行文件，首次运行解码工具需要联网。
 
 ```powershell
 foreach ($role in 'teacher','student') {
@@ -92,9 +96,9 @@ npm run build
 |---|---|---|
 | `Assets/Localization/` | **String Table**：9 张 CSV 文本表 + `validate.js` | 文案 |
 | `Assets/Data/` | **关卡数据**：`sources.csv`（答案源）· `answer_chain.csv`（答案链）· `occlusion_ids.csv`（遮挡状态枚举桥）· `enum_labels.csv`（中文枚举 → ASCII id 桥）+ `validate_chain.js` | 关卡设计 |
-| `src/core/` | 纯逻辑：CSV 解析 · String Table · 视线状态机（记名 / 召唤 / 异象）· 抽题器 · 四选一构造（`answerExpression` + `choiceBuilder`）· 考试时钟与广播 · 监考调度 · **巡逻监考** `invigilatorPatrol`（视锥 / 起疑 / 听觉 / 抓现行）· **翻盖机** `flipPhone`（搜题 / 问学霸 / 收件箱 / 计算器 / 情景模式 · 话费 · 电量）· 教室布局 `classroomLayout` · 死亡曲线 · 跨轮状态 · 单场考试 `ExamSession` · 轮次模拟器 | 程序 |
+| `src/core/` | 纯逻辑：CSV 解析 · String Table · 视线状态机（记名 / 召唤 / 异象）· 抽题器 · 四选一构造（`answerExpression` + `choiceBuilder`）· 考试时钟与广播 · 监考调度 · **巡逻监考** `invigilatorPatrol`（视锥 / 起疑 / 听觉 / 抓现行）· **短信** `letters`（分行接收、回读、耗电和恢复）· 教室布局 `classroomLayout` · 死亡曲线 · 跨轮状态 · 单场考试 `ExamSession` · 轮次模拟器 | 程序 |
 | `src/data/` | 浏览器端数据入口：构建时把两个 CSV 目录打进包里 | 程序 |
-| `src/game/` | Babylon 呈现层：低多边形教室与坐着的同学（`lowpoly` · `characters` · `classroom`）· 老师常态 / 暴怒两种形态 · 3D 翻盖机与点阵屏（`phoneView`）· 程序合成音效（`audio`，Web Audio）· 镜头与管道视野 · 试卷贴图 · 异象 · `ExamController` · 调试面板 | 程序 |
+| `src/game/` | Babylon 呈现层：教室、纱帘、同学与监考角色（`classroom` · `curtains` · `characters` · `shen`）· 老师常态 / 暴怒两种形态 · 3D 翻盖机与点阵屏（`phoneView`）· 程序合成音效（`audio`，Web Audio）· 镜头与管道视野 · 答题卡贴图 · 异象 · `ExamController` · 调试面板 | 程序 |
 | `tests/` | Vitest 测试（含硬编码扫描、core 纯度检查） | 程序 |
 | `scripts/` | Node 工具：`hardcodedStringScanner.ts` | 程序 |
 | `Docs/` | **制作规格**：`遮挡表现规格.md`（18 个遮挡状态的可施工/可验收规格）· `字体决策.md` · `难度配比标定.md` | 美术 / 制作 |
@@ -113,10 +117,10 @@ npm run build
 npm install
 
 npm run dev        # 开发服务器，浏览器打开终端里给的地址；开发版自带调试面板（默认关着，按 \` 开）
-npm test           # Vitest：逻辑测试 + 硬编码扫描（110 条）
+npm test           # Vitest：逻辑测试 + 硬编码扫描
 npm run validate   # 两个 CSV 校验器（文本表 + 答案链）
 npm run build      # 类型检查 + 生产构建到 dist/（npm run preview 本地预览）
-npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chrome，夜考版 19 项断言
+npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chrome
 ```
 
 **CI**（`.github/workflows/ci.yml`）在每次 push / PR 上跑校验、类型检查、测试、构建四道门。
@@ -129,8 +133,7 @@ npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chro
 请确认测试输出中的检查项全部通过，并核对线上页面使用的版本。
 
 - 固定种子：地址后加 `?seed=4242`；生产版要看调试面板加 `?debug`。
-- 操作：点「开始考试」锁定鼠标（ESC 暂停）· **鼠标就是视线**：抬头环视、低头看卷子，游戏按俯仰角自动判定（没有抬头/低头键）· 翻题：滚轮或 W/S，或把准星对准卷子上的「上一题 / 下一题」按钮点左键 · 1–4 选 · **按住 Enter 1.1 秒交卷** · **H 看「怎么玩」**（单独一屏，开着时等于暂停，绝不盖在考试上）· \` 调试面板（默认关着，只在开发版 / `?debug` 下按得出来）。
-- 手机：**空格**掏出 / 收回。掏着时鼠标变成光标，点手机上的键；也可以用键盘：数字键 · Enter 确定 · Backspace 返回 · W/S（或方向键）上下 · Q = \* · E = #。主菜单：1 搜题（输卷面上的 4 位题码）· 2 问学霸（输题号）· 3 收件箱 · 4 计算器 · 5 情景模式（响铃 / 静音）。
+- 操作与回拨规则见上方「第一次进考场」。
 - 只跑某个测试文件：`npx vitest run tests/session.test.ts`；监听模式：`npx vitest`。
 
 ## 四条硬规则（改这个仓之前先读）

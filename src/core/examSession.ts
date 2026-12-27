@@ -7,7 +7,8 @@ import { DeathCurve, DeathWindow, type DeathPresentation } from './deathCurve';
 import { BroadcastTamper, ExamClock, type BroadcastCue } from './examClock';
 import type { GameData } from './gameData';
 import { GazeDirector, InvigilatorProfile } from './gazeDirector';
-import { FlipPhone, PhoneEventKind, type PhoneEvent, type PhoneKey } from './flipPhone';
+import { FlipPhone, PhoneEventKind, type PhoneEvent, PhoneKey } from './flipPhone';
+import { Letters } from './letters';
 import { GazeKind, GazeState, GazeStateMachine, TickResult } from './gazeStateMachine';
 import { InvigilatorPatrol, PatrolEventKind, PatrolProfile, type PatrolEvent } from './invigilatorPatrol';
 import { AllocationMode, ExamRoundGenerator, MixSpec, type RoundPlan } from './roundGenerator';
@@ -21,6 +22,8 @@ export type SessionPhase = (typeof SessionPhase)[keyof typeof SessionPhase];
 export class SessionConfig {
   roundSize = 9;
   rollCalls = false;
+  /** Archive mode uses the original search phone. The night exam receives letters. */
+  useLetters = false;
   /** 4.3：推荐 3,3,3 + 抖动 1（Docs/难度配比标定.md §5）。 */
   mixEasy = 3;
   mixMedium = 3;
@@ -102,6 +105,13 @@ export class ExamSession {
   death: DeathPresentation | null = null;
   /** 决策 #42：答案都在这台翻盖机里。 */
   phone!: FlipPhone;
+  letters!: Letters;
+  calledBack = false;
+  get filled(): number { return this.questions.reduce((n, q) => n + Number(q.selected >= 0), 0); }
+  get finalChoice(): boolean {
+    return this.config.useLetters && this.filled === this.questions.length && !this.warning && !this.inputLocked;
+  }
+  get enoughFilled(): boolean { return !this.config.useLetters || this.filled >= Math.ceil(this.questions.length * 2 / 3); }
   /** 巡考老师；podium 模式下为 null（师视由 GazeDirector 按时间表注入）。 */
   patrol: InvigilatorPatrol | null = null;
 
@@ -165,11 +175,17 @@ export class ExamSession {
     this.director = new GazeDirector(this.profile, this.run.roundSeed ^ 0x2545f491, this.config.anomalyIntensity.ramp(this.run.totalDeaths));
 
     this.clock = new ExamClock();
+    if (this.config.useLetters) {
+      this.clock.startClockMinutes = 21 * 60;
+      this.clock.listeningDurationGameSeconds = 0;
+    }
     this.tamper = this.config.tamperFor(this.run.attempt);
     this.clock.rosterNumbers = this.clock.remainingAnnouncements.map((_, i) => this.run.rosterNumber(i));
     this.clock.build(this.tamper);
 
     this.phone = FlipPhone.forSession(this.questions, (key) => this.table.get(key), this.run.roundSeed ^ 0x7f4a7c15, this.run.attempt);
+    this.letters = new Letters(this.questions);
+    this.calledBack = false;
     this.phoneQueue.length = 0;
     this.patrol = this.profile.teacherScheduled ? null : new InvigilatorPatrol(this.layout, this.patrolProfile, this.run.roundSeed ^ 0x3c6ef372);
     this.gaze.summonOnExposure = this.patrol === null;
@@ -186,11 +202,14 @@ export class ExamSession {
     return this.patrol?.busy ?? false;
   }
 
-  setGaze(state: GazeState): void {
+  setGaze(state: GazeState, row = 0): void {
     if (this._phase !== SessionPhase.Running || this.inputLocked) return;
     const wasPhone = this.gaze.state === GazeState.Phone;
     this.gaze.setState(state);
-    if (wasPhone && this.gaze.state !== GazeState.Phone) this.phone.putAway();
+    if (this.config.useLetters) {
+      if (!wasPhone && this.gaze.state === GazeState.Phone) this.letters.open(row);
+      if (wasPhone && this.gaze.state !== GazeState.Phone) this.letters.close();
+    } else if (wasPhone && this.gaze.state !== GazeState.Phone) this.phone.putAway();
   }
 
   /** 呈现层每帧告诉我们：玩家是不是正对着老师的脸（对视判定）。 */
@@ -201,7 +220,18 @@ export class ExamSession {
   /** 掏着手机时按一个键。返回 false = 手机没掏出来 / 没电 / 考试不在进行。 */
   pressPhoneKey(key: PhoneKey): boolean {
     if (this._phase !== SessionPhase.Running || this.inputLocked) return false;
-    if (this.gaze.state !== GazeState.Phone || this.phone.dead || this.breathingHeld) return false;
+    if (this.gaze.state !== GazeState.Phone || this.breathingHeld) return false;
+    if (this.config.useLetters) {
+      if (key === PhoneKey.Down || key === PhoneKey.Up) {
+        this.letters.move(key === PhoneKey.Down ? 1 : -1);
+        this.phoneQueue.push({ kind: PhoneEventKind.Key, key, audible: false });
+      } else if (key === PhoneKey.Ok && this.finalChoice && this.letters.count === this.questions.length) {
+        this.calledBack = true;
+        this._phase = SessionPhase.Submitted;
+      } else return false;
+      return true;
+    }
+    if (this.phone.dead) return false;
     this.phone.press(key, this.phoneQueue);
     return true;
   }
@@ -209,6 +239,7 @@ export class ExamSession {
   /** 作答只能在「卷子」状态（2.1：这是安全区，也是唯一能写字的地方）。 */
   select(questionIndex: number, choiceIndex: number): boolean {
     if (this._phase !== SessionPhase.Running || this.gaze.state !== GazeState.Paper || this.breathingHeld) return false;
+    if (this.config.useLetters && (!this.letters.hasRead(questionIndex) || this.warning || this.inputLocked)) return false;
     const q = this.questions[questionIndex];
     if (!q || choiceIndex < 0 || choiceIndex >= q.choices.length) return false;
     q.selected = choiceIndex;
@@ -219,15 +250,19 @@ export class ExamSession {
     if (this._phase !== SessionPhase.Running) return;
     if (dt < 0) dt = 0;
 
+    const phoneStart = events.phone.length;
+    events.phone.push(...this.phoneQueue);
+    this.phoneQueue.length = 0;
+    if (this.config.useLetters) {
+      if (this.letters.tick(dt)) events.phone.push({ kind: PhoneEventKind.SilentArrival, key: null, audible: false });
+      // The final roll call waits for a deliberate choice. The inbox stays usable.
+      if (this.finalChoice) return;
+    } else this.phone.tick(dt, this.gaze.state === GazeState.Phone, events.phone);
     this.clock.tick(dt, events.broadcasts);
     this.director.listening = this.clock.inListening;
     this.recovery = Math.max(0, this.recovery - dt);
     if (!this.inputLocked) this.director.tick(dt, this.gaze, !!this.warning || this.recovery > 0);
 
-    const phoneStart = events.phone.length;
-    events.phone.push(...this.phoneQueue);
-    this.phoneQueue.length = 0;
-    this.phone.tick(dt, this.gaze.state === GazeState.Phone, events.phone);
     if (this.patrol) this.tickPatrol(dt, events, phoneStart);
 
     if (this.config.rollCalls) this.tickNight(dt, events);
@@ -282,8 +317,7 @@ export class ExamSession {
     } else {
       this.tickListeningRule(dt, events);
       if (this.pending) return;
-      const answered = this.questions.reduce((n, q) => n + Number(q.selected >= 0), 0);
-      events.call = this.rollCall.tick(0, answered, false);
+      events.call = this.rollCall.tick(0, this.filled, false);
     }
     if (this.warning) this.listeningOffPaper = 0;
   }
@@ -314,6 +348,7 @@ export class ExamSession {
   private onCaptured(events: SessionEvents): void {
     events.caught = true;
     if (this.gaze.state === GazeState.Phone) this.phone.putAway();
+    this.letters.close();
     this.gaze.setState(GazeState.Paper);
   }
 
@@ -356,7 +391,7 @@ export class ExamSession {
   }
 
   submit(): void {
-    if (this._phase === SessionPhase.Running && !this.warning && !this.breathingHeld) this._phase = SessionPhase.Submitted;
+    if (this._phase === SessionPhase.Running && !this.warning && !this.breathingHeld && this.enoughFilled) this._phase = SessionPhase.Submitted;
   }
 
   get score(): number {

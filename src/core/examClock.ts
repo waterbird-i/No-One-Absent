@@ -58,8 +58,10 @@ export class ExamClock {
 
     this.plan.push({ gameSecond: 0, key: 'broadcast.check.device', arg: '' });
     this.plan.push({ gameSecond: 5, key: 'broadcast.check.name', arg: '' });
-    this.plan.push({ gameSecond: this.listeningStartGameSecond, key: 'broadcast.listening.start', arg: '' });
-    this.plan.push({ gameSecond: this.listeningStartGameSecond + this.listeningDurationGameSeconds, key: 'broadcast.listening.end', arg: '' });
+    if (this.listeningDurationGameSeconds > 0) {
+      this.plan.push({ gameSecond: this.listeningStartGameSecond, key: 'broadcast.listening.start', arg: '' });
+      this.plan.push({ gameSecond: this.listeningStartGameSecond + this.listeningDurationGameSeconds, key: 'broadcast.listening.end', arg: '' });
+    }
 
     this.remainingAnnouncements.forEach((actual, i) => {
       const at = this.durationGameSeconds - actual * 60;

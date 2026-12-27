@@ -37,8 +37,8 @@ export class RollCall {
   }
 }
 
-export function verdict(correct: number, total: number, heldBack: boolean, deaths: number, marks: number) {
+export function verdict(correct: number, total: number, heldBack: boolean, calledBack: boolean) {
   if (heldBack) return 'lost';
   if (correct < Math.ceil(total * 2 / 3)) return 'repeat';
-  return correct === total && !deaths && !marks ? 'perfect' : 'escape';
+  return calledBack ? 'perfect' : 'escape';
 }

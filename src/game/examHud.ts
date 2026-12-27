@@ -1,4 +1,4 @@
-import { DEFENSE_HOLD_SECONDS, GazeState, PhoneScreen, type StringTable } from '../core';
+import { DEFENSE_HOLD_SECONDS, GazeState, type StringTable } from '../core';
 import type { ExamController } from './examController';
 import type { Practice } from './practice';
 
@@ -13,6 +13,7 @@ function show(node:HTMLElement, visible:boolean) {
 export class ExamHud {
   private root = el('in-game');
   private badge = el('live-badge');
+  private filled = document.createElement('span');
   private marks = Array.from(this.badge.querySelectorAll('i'));
   private coach = el('coach');
   private warning = el('threat');
@@ -27,6 +28,7 @@ export class ExamHud {
   private refresh = 0;
 
   constructor(private table:StringTable) {
+    this.badge.prepend(this.filled);
     this.set('practice-label', 'practice.tag');
     this.set('step-tip','practice.keys');
     this.set('live-marks','defense.marks');
@@ -36,7 +38,7 @@ export class ExamHud {
   }
 
   update(game:ExamController, dt:number) {
-    const live = !game.paused && !game.runComplete && !game.dying;
+    const live = !game.paused && !game.runComplete && !game.dying && !game.session.calledBack;
     show(this.root,live);
     if (!live) return;
     const s=game.session;
@@ -81,39 +83,38 @@ export class ExamHud {
     }
     if (practice) return;
     const time = Math.ceil(s.clock.remainingGameSeconds);
+    change(this.filled, this.table.get('ui.menu.answered')+' '+s.filled+'/'+s.questions.length+'   · ');
     change(el('live-time'),Math.floor(time/60)+':'+String(time%60).padStart(2,'0'));
     this.marks.forEach((n,i)=>n.classList.toggle('ink', i<s.gaze.timesRecorded));
     const key = s.breathingHeld ? 'release' : game.submitProgress>0 ? 'submit' :
+      s.finalChoice ? (game.phoneOut ? 'callback' : 'final') :
       s.clock.inListening ? 'listen' : (s.patrol?.suspicion ?? 0)>.4 ? 'caution' :
       s.patrol?.state==='glaring' ? 'wait' : game.phoneOut ? 'phone' :
       s.gaze.state===GazeState.LookingAround ? 'look' : 'paper';
-    this.keys.classList.toggle('attention',key==='caution'||key==='listen'||key==='wait');
+    this.keys.classList.toggle('attention',key==='caution'||key==='listen'||key==='wait'||s.finalChoice);
     if (key==='submit') {
       change(this.keys,this.table.get('ui.keys.submit')+'  '+Math.floor(game.submitProgress*100)+'%');
     } else this.set('guide-keys','keys.'+key);
   }
 
   private instruct(game:ExamController, p:Practice) {
-    const phone=game.session.phone;
-    const step = p.step;
-    const state = step==='code' && phone.screen===PhoneScreen.Searching ? 'wait'
-      : step==='code' && phone.input.length===4 ? 'confirm' : step;
+    const state = p.step;
     const drag = document.pointerLockElement === null;
-    const release = step==='submit' && game.session.breathingHeld;
-    const tag=[state,p.wrong,drag,phone.input,p.retry,release].join('/');
+    const release = state==='submit' && game.session.breathingHeld;
+    const tag=[state,drag,p.retry,release].join('/');
     if (tag!==this.lastStep) {
       this.lastStep=tag;
       const t=(name:string)=>this.table.get('ui.practice.'+name);
       change(el('step-no'),String(p.index).padStart(2,'0')+' / '+p.count);
       this.ruler.style.transform='scaleX('+p.index/p.count+')';
       this.set('step-title','practice.'+state);
-      const key = release ? 'F ↑' : state==='code' ? phone.codeFor(game.paper.current) : t(state+'.key');
+      const key = release ? 'F ↑' : t(state+'.key');
       change(el('step-key'),key);
-      const hint = release ? 'release' : p.wrong ? 'wrong' :
-        p.looking && drag ? 'drag' : step==='defend' && p.retry ? 'retry' : state+'.hint';
-      change(el('step-copy'),t(hint).replace('{code}',phone.codeFor(game.paper.current)));
+      const hint = release ? 'release' :
+        p.looking && drag ? 'drag' : state==='defend' && p.retry ? 'retry' : state+'.hint';
+      change(el('step-copy'),t(hint));
     }
-    if(step==='submit' && !release) {
+    if(state==='submit' && !release) {
       change(el('step-title'),this.table.get('ui.practice.submit')+'  '+Math.floor(game.submitProgress*100)+'%');
     }
   }
