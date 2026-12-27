@@ -1,4 +1,4 @@
-# String Table ——《A+》文本真源
+# String Table ——《无人缺考》文本真源
 
 > [!important] 这是**唯一真源**
 > 不要在这个目录之外另存一份表格（另存 Google Sheet / Excel 都会漂移）。

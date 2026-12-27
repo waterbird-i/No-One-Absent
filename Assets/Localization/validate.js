@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * 《A+》String Table 校验器
+ * 《无人缺考》String Table 校验器
  *
  *   用法：node validate.js
  *   退出码：0 = 通过；1 = 有错误
@@ -58,7 +58,7 @@ if (files.length === 0) {
 }
 
 let totalRows = 0;
-console.log('《A+》String Table 校验 —— ' + DIR + '\n');
+console.log('《无人缺考》String Table 校验 —— ' + DIR + '\n');
 
 for (const file of files) {
   const raw = fs.readFileSync(path.join(DIR, file), 'utf8');

@@ -129,6 +129,7 @@ ui.manual.anomaly,遇到异视也可抬头直视白色眼睛约 1.5 秒。找不
 ui.manual.listening,三声敲桌是点名预警。警报期间不能交卷。,界面,,n/a,,,,
 ui.manual.settings,H 查看操作手册并暂停。Esc 暂停或返回。按 F3 看帧率，卡顿时可在暂停菜单切换流畅画质。,界面,,n/a,,,,
 ui.menu.title,无人缺考,界面,,n/a,,,,
+ui.menu.english_title,No One Absent,界面,,n/a,,,,
 ui.menu.hook,全班都到齐了。,界面,,n/a,,,,
 ui.menu.question,她为什么还在点名？,界面,,n/a,,,,
 ui.menu.case,序幕　拆开失物袋,界面,,n/a,,,,

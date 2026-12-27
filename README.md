@@ -1,6 +1,6 @@
-# 《无人缺考》 · 第七中学夜考
+# 《无人缺考》 · No One Absent
 
-使用 **Babylon.js 9 + TypeScript + Vite** 的第一人称校园恐怖网页游戏（默认 WebGL，可选 WebGPU）。原项目名为《A+ · 夜考》。
+一款发生在第七中学夜考考场的第一人称校园恐怖网页游戏，使用 **Babylon.js 9 + TypeScript + Vite** 开发（默认 WebGL，可选 WebGPU）。
 
 二十年前，你替同桌林禾答了声“到”。如今，失物袋里那部翻盖手机收到了她发来的九条短信。回到第四排，听脚步，看老师的动作，趁她低头时读信。答案只出现在手机上。
 
@@ -84,7 +84,7 @@ npm run build
 
 ## 在线试玩
 
-**https://waterbird-i.github.io/A-Plus/** —— 每次 push 到 `main` 由 `.github/workflows/pages.yml` 重建。
+[在线试玩《无人缺考》](https://waterbird-i.github.io/No-One-Absent/)。每次推送到 `main` 后由 `.github/workflows/pages.yml` 重建。
 真人测试就用这个链接（`?seed=4242` 固定种子复现同一张卷子，`?debug` 出调试面板）。
 > [!important] 游戏逻辑在 `src/core/`，不在呈现层里
 > `src/core/` 是**不引用 Babylon、不做 IO 的纯 TypeScript**，由原 C# `APlus.Core` 逐文件移植，同种子下输出与 C# 版逐字节一致。
@@ -129,7 +129,7 @@ npm run smoke      # 无头浏览器全流程冒烟：构建产物 + 本机 Chro
 （Babylon 静默退回 NullEngine、资源 404、呈现层抛错），而且它跑的是**构建产物**而不是 dev server。
 排查时用 `SMOKE_HEADED=1 npm run smoke` 看得到画面。
 想验**已经发出去的**那个链接（不构建、不起本地服务，直接把它当被测对象）：
-`SMOKE_URL=https://waterbird-i.github.io/A-Plus npm run smoke`。
+`SMOKE_URL=https://waterbird-i.github.io/No-One-Absent/ npm run smoke`。
 请确认测试输出中的检查项全部通过，并核对线上页面使用的版本。
 
 - 固定种子：地址后加 `?seed=4242`；生产版要看调试面板加 `?debug`。

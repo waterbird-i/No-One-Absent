@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * 《A+》答案链（关卡设计）校验器
+ * 《无人缺考》答案链（关卡设计）校验器
  *
  *   用法：node validate_chain.js
  *   退出码：0 = 通过；1 = 有错误
@@ -209,7 +209,7 @@ function report() {
   const cs = chain || [];
   const ss = sources || [];
   const demoQ = cs.filter((c) => c.demo === 'y').length;
-  console.log('《A+》答案链校验 —— ' + DIR + '\n');
+  console.log('《无人缺考》答案链校验 —— ' + DIR + '\n');
   console.log(`  答案源        ${ss.length} 个（Demo ${ss.filter((s) => s.demo === 'y').length} 个）`);
   console.log(`  题干          ${questionKeys.size} 道`);
   console.log(`  答案链        ${cs.length} 条（Demo ${demoQ} 条）`);

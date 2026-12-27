@@ -6,8 +6,9 @@ const el = (id: string) => document.getElementById(id)!;
 
 export function prepareMenu(table: StringTable): HTMLDialogElement {
   const t = (key: string) => table.get('ui.menu.' + key);
-  document.title = t('title') + ' · ' + t('school');
+  document.title = t('title') + ' · ' + t('english_title');
   el('title').textContent = t('title');
+  el('english-title').textContent = t('english_title');
   el('hook').textContent = t('hook') + '\n' + t('question');
   el('school').textContent = t('school');
   el('case').textContent = t('case');
