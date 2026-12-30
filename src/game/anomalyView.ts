@@ -1,9 +1,9 @@
-import { Color3, StandardMaterial, TransformNode, type Mesh, type Scene, type Vector3 } from '../babylon';
+import { Color3, DynamicTexture, MeshBuilder, StandardMaterial, TransformNode, type Mesh, type Scene, type Vector3 } from '../babylon';
 import { DeterministicRng, GazeKind, yawTo, type GazeStateMachine } from '../core';
 import { hex, Kit } from './lowpoly';
 
 /**
- * 异视：一个人形的「洞」—— 头、肩膀，往下慢慢没了；两个针尖大的白点是眼睛，永远朝着你。
+ * 异视：一个人形的「洞」，两个白点永远朝着你。
  * 2.2 细节 1：被直视时它必须立刻可见地变淡、抖动 —— 判定可以难，绝不能不可读。
  */
 export class AnomalyView {
@@ -12,6 +12,7 @@ export class AnomalyView {
   private readonly eyes: Mesh;
   private readonly material: StandardMaterial;
   private readonly eyeMat: StandardMaterial;
+  private readonly curtainShade: Mesh;
   private rng = new DeterministicRng(1);
   private wasActive = false;
   private time = 0;
@@ -25,6 +26,7 @@ export class AnomalyView {
     this.material.disableLighting = true;
     this.eyeMat = new StandardMaterial('anomaly.eyes', scene);
     this.eyeMat.disableLighting = true;
+    this.eyeMat.fogEnabled = false;
     this.eyeMat.emissiveColor = Color3.White();
 
     const black = hex('#000000');
@@ -34,12 +36,30 @@ export class AnomalyView {
     k.capsule(black, 0.52, 0.11, [0, -0.24, 0], [0, 0, Math.PI / 2], undefined, [1, 1, 0.8]);
     k.cyl(black, 0.4, 0.12, 0.6, [0, -0.56, 0], undefined, undefined, 10);
     this.body = k.merge('anomaly.body', this.material);
-    for (const s of [-1, 1]) k.ball(Color3.White(), [0.018, 0.018, 0.01], [s * 0.05, 0.05, 0.13], undefined, undefined, 5);
+    for (const s of [-1, 1]) k.ball(Color3.White(), [.031, .023, .014], [s * .05, .05, .13], undefined, undefined, 8);
     this.eyes = k.merge('anomaly.eyes', this.eyeMat);
 
     this.root = new TransformNode('anomaly', scene);
     this.body.parent = this.root;
     this.eyes.parent = this.root;
+    const shade = this.curtainShade = MeshBuilder.CreatePlane('anomaly.shade', {width: .85, height: 1.02}, scene);
+    shade.parent = this.root;
+    shade.position.set(0,-.07,-.18);
+    shade.isPickable = false;
+    const tex = new DynamicTexture('anomaly.penumbra', 64, scene, false);
+    const g = tex.getContext() as CanvasRenderingContext2D;
+    const fade = g.createRadialGradient(32,32,7,32,32,32);
+    fade.addColorStop(0,'#000000db');
+    fade.addColorStop(1,'#00000000');
+    g.fillStyle = fade;
+    g.fillRect(0,0,64,64);
+    tex.hasAlpha = true;
+    tex.update();
+    const mat = new StandardMaterial('anomaly.shade',scene);
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    mat.opacityTexture = tex;
+    shade.material = mat;
     this.body.isPickable = false;
     this.eyes.isPickable = false;
     this.root.setEnabled(false);
@@ -69,6 +89,8 @@ export class AnomalyView {
     this.root.rotation.z = Math.sin(this.time * 0.7) * 0.08;
     const alpha = 1 - 0.85 * p;
     this.material.alpha = alpha;
-    this.eyeMat.alpha = Math.random() < 0.04 ? 0 : alpha;
+    this.eyeMat.alpha = 1 - .65 * p;
+    this.curtainShade.isVisible = this.spot === this.spots[0];
+    this.curtainShade.material!.alpha = .74 * alpha;
   }
 }

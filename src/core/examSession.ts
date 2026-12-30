@@ -10,13 +10,14 @@ import { GazeDirector, InvigilatorProfile } from './gazeDirector';
 import { FlipPhone, PhoneEventKind, type PhoneEvent, PhoneKey } from './flipPhone';
 import { Letters } from './letters';
 import { GazeKind, GazeState, GazeStateMachine, TickResult } from './gazeStateMachine';
-import { InvigilatorPatrol, PatrolEventKind, PatrolProfile, type PatrolEvent } from './invigilatorPatrol';
+import { InvigilatorPatrol, PatrolEventKind, PatrolProfile, PatrolState, type PatrolEvent } from './invigilatorPatrol';
 import { AllocationMode, ExamRoundGenerator, MixSpec, type RoundPlan } from './roundGenerator';
 import type { RunState, RunTransition } from './runState';
 import type { StringTable } from './stringTable';
 
 export const SessionPhase = { NotStarted: 'not_started', Running: 'running', Died: 'died', Submitted: 'submitted' } as const;
 export type SessionPhase = (typeof SessionPhase)[keyof typeof SessionPhase];
+const BOOK_LOOK_SECONDS = .2;
 
 /** 一场考试的可调参数。三条推进线（异象强度 / 报时污染 / 死亡退化）刻意错峰（2.4 丝滑技术 4）。 */
 export class SessionConfig {
@@ -109,15 +110,22 @@ export class ExamSession {
   calledBack = false;
   get filled(): number { return this.questions.reduce((n, q) => n + Number(q.selected >= 0), 0); }
   get finalChoice(): boolean {
-    return this.config.useLetters && this.filled === this.questions.length && !this.warning && !this.inputLocked;
+    // 观察动作推迟了第八题点名时，不能让第九题提前冻结它。
+    return this.config.useLetters && this.filled === this.questions.length && !this.warning && !this.inputLocked && !this.seenOnOpen &&
+      !(this.config.rollCalls && this.patrol && this.rollCall.due(this.filled));
   }
-  get enoughFilled(): boolean { return !this.config.useLetters || this.filled >= Math.ceil(this.questions.length * 2 / 3); }
+  get minimumRows(): number { return Math.ceil(this.questions.length * 2 / 3); }
+  get enoughFilled(): boolean { return !this.config.useLetters || this.filled >= this.minimumRows; }
   /** 巡考老师；podium 模式下为 null（师视由 GazeDirector 按时间表注入）。 */
   patrol: InvigilatorPatrol | null = null;
 
   private listeningOffPaper = 0;
   private listeningRecorded = false;
   private lookingAtTeacher = false;
+  private bookLook = 0;
+  private savedThisPage = false;
+  teacherInView = false;
+  private seenOnOpen = false;
   private readonly phoneQueue: PhoneEvent[] = [];
 
   constructor(
@@ -142,6 +150,7 @@ export class ExamSession {
   rollCall = new RollCall();
   private pending: DefenseWindow | null = null;
   private recovery = 0;
+  private callGap = 0;
   private holding = false;
 
   get warning(): DefenseWindow | null {
@@ -157,7 +166,7 @@ export class ExamSession {
   begin(): void {
     this.rollCall = new RollCall();
     this.pending = null;
-    this.recovery = 0;
+    this.recovery = this.callGap = 0;
     this.breathingHeld = false;
     const gen = new ExamRoundGenerator(this.data);
     gen.mode = this.config.mode;
@@ -188,8 +197,13 @@ export class ExamSession {
     this.calledBack = false;
     this.phoneQueue.length = 0;
     this.patrol = this.profile.teacherScheduled ? null : new InvigilatorPatrol(this.layout, this.patrolProfile, this.run.roundSeed ^ 0x3c6ef372);
+    if (this.config.useLetters) this.patrol?.startNight();
+    this.seenOnOpen = false;
     this.gaze.summonOnExposure = this.patrol === null;
     this.lookingAtTeacher = false;
+    this.bookLook = 0;
+    this.savedThisPage = false;
+    this.teacherInView = false;
 
     this.death = null;
     this.listeningOffPaper = 0;
@@ -202,13 +216,33 @@ export class ExamSession {
     return this.patrol?.busy ?? false;
   }
 
+  get phoneOut(): boolean {
+    return this.config.useLetters ? this.letters.isOpen : this.gaze.state === GazeState.Phone;
+  }
+
+  /** 抬头只改变眼睛的朝向，已打开的手机仍然在手中收信。 */
+  setLookingAround(around: boolean): void {
+    if (this._phase !== SessionPhase.Running || this.inputLocked) return;
+    this.gaze.setState(around ? GazeState.LookingAround : this.phoneOut ? GazeState.Phone : GazeState.Paper);
+  }
+
   setGaze(state: GazeState, row = 0): void {
     if (this._phase !== SessionPhase.Running || this.inputLocked) return;
-    const wasPhone = this.gaze.state === GazeState.Phone;
+    if (this.config.useLetters && state === GazeState.Phone && !this.questions[row]) return;
+    const wasPhone = this.phoneOut;
     this.gaze.setState(state);
     if (this.config.useLetters) {
-      if (!wasPhone && this.gaze.state === GazeState.Phone) this.letters.open(row);
-      if (wasPhone && this.gaze.state !== GazeState.Phone) this.letters.close();
+      if (!wasPhone && this.gaze.state === GazeState.Phone) {
+        this.letters.open(row);
+        // 已经对准时，不能用两次渲染之间的瞬开瞬关抹掉目击。
+        if (this.phoneOut && this.patrol?.watchingPlayer && !this.warning && !this.finalChoice) this.seenOnOpen = true;
+      }
+      if (wasPhone && this.gaze.state !== GazeState.Phone) {
+        if (this.canKeepLetter) {
+          this.letters.pauseDelivery();
+          this.savedThisPage = true;
+        } else this.letters.close();
+      }
     } else if (wasPhone && this.gaze.state !== GazeState.Phone) this.phone.putAway();
   }
 
@@ -217,16 +251,44 @@ export class ExamSession {
     this.lookingAtTeacher = looking;
   }
 
+  get observingTeacher(): boolean { return this.lookingAtTeacher; }
+  get bookVisible(): boolean {
+    const p = this.patrol;
+    return !!p && !p.outOfSight && !p.watchingPlayer && (p.whitePageOpen || p.loweringBook >= .9);
+  }
+  get recognizedBook(): boolean { return this.bookLook >= BOOK_LOOK_SECONDS; }
+
+  /** 看清查空座或查自己的动作后可低头操作。转身前和已经看清手机后都不计。 */
+  trackBook(dt: number, visibleAtStart: boolean): void {
+    if (!visibleAtStart || !this.bookVisible) {
+      this.bookLook = 0;
+      this.savedThisPage = false;
+    } else if (!this.recognizedBook) {
+      this.bookLook = this.lookingAtTeacher && this.gaze.state === GazeState.LookingAround ? this.bookLook + dt : 0;
+    }
+  }
+
+  get canKeepLetter(): boolean {
+    return this.recognizedBook && !this.savedThisPage && !this.seenOnOpen &&
+      this.phoneOut && this.letters.progress > 0 && this.letters.progress < 1;
+  }
+
+  private get teacherActing(): boolean {
+    const p = this.patrol;
+    return this.config.useLetters && !!p && (p.inspecting || p.atRainWindow || p.state === PatrolState.Glaring || p.busy);
+  }
+
   /** 掏着手机时按一个键。返回 false = 手机没掏出来 / 没电 / 考试不在进行。 */
   pressPhoneKey(key: PhoneKey): boolean {
     if (this._phase !== SessionPhase.Running || this.inputLocked) return false;
-    if (this.gaze.state !== GazeState.Phone || this.breathingHeld) return false;
+    if (!this.phoneOut || this.breathingHeld) return false;
     if (this.config.useLetters) {
       if (key === PhoneKey.Down || key === PhoneKey.Up) {
         this.letters.move(key === PhoneKey.Down ? 1 : -1);
         this.phoneQueue.push({ kind: PhoneEventKind.Key, key, audible: false });
       } else if (key === PhoneKey.Ok && this.finalChoice && this.letters.count === this.questions.length) {
         this.calledBack = true;
+        this.patrol?.endNight();
         this._phase = SessionPhase.Submitted;
       } else return false;
       return true;
@@ -239,7 +301,7 @@ export class ExamSession {
   /** 作答只能在「卷子」状态（2.1：这是安全区，也是唯一能写字的地方）。 */
   select(questionIndex: number, choiceIndex: number): boolean {
     if (this._phase !== SessionPhase.Running || this.gaze.state !== GazeState.Paper || this.breathingHeld) return false;
-    if (this.config.useLetters && (!this.letters.hasRead(questionIndex) || this.warning || this.inputLocked)) return false;
+    if (this.config.useLetters && (this.phoneOut || this.seenOnOpen || !this.letters.hasRead(questionIndex) || this.warning || this.inputLocked)) return false;
     const q = this.questions[questionIndex];
     if (!q || choiceIndex < 0 || choiceIndex >= q.choices.length) return false;
     q.selected = choiceIndex;
@@ -253,20 +315,36 @@ export class ExamSession {
     const phoneStart = events.phone.length;
     events.phone.push(...this.phoneQueue);
     this.phoneQueue.length = 0;
+    let sixthLetter = false;
     if (this.config.useLetters) {
-      if (this.letters.tick(dt)) events.phone.push({ kind: PhoneEventKind.SilentArrival, key: null, audible: false });
+      if (this.letters.tick(dt)) {
+        events.phone.push({ kind: PhoneEventKind.SilentArrival, key: null, audible: false });
+        if (this.patrol && this.config.rollCalls && this.letters.count === 3) this.director.cueFirstAnomaly();
+        sixthLetter = this.letters.count === 6;
+      }
       // The final roll call waits for a deliberate choice. The inbox stays usable.
-      if (this.finalChoice) return;
+      if (this.finalChoice) {
+        this.patrol?.endNight();
+        return;
+      }
     } else this.phone.tick(dt, this.gaze.state === GazeState.Phone, events.phone);
     this.clock.tick(dt, events.broadcasts);
     this.director.listening = this.clock.inListening;
     this.recovery = Math.max(0, this.recovery - dt);
-    if (!this.inputLocked) this.director.tick(dt, this.gaze, !!this.warning || this.recovery > 0);
+    this.callGap = Math.max(0, this.callGap - dt);
+    // 先推进到期时间。已开始的观察做完后，同帧到期的点名优先于异视。
+    if (this.config.rollCalls) this.rollCall.elapse(dt);
+    const callDue = this.config.useLetters && this.config.rollCalls && this.rollCall.due(this.filled);
+    if (!this.inputLocked || this.config.useLetters) {
+      this.director.tick(dt, this.gaze, !!this.warning || this.recovery > 0 || this.callGap > 0 || this.teacherActing || callDue);
+    }
 
-    if (this.patrol) this.tickPatrol(dt, events, phoneStart);
+    if (this.patrol) this.tickPatrol(dt, events, phoneStart, callDue);
+    if (sixthLetter) this.patrol?.cueRainWindow();
 
-    if (this.config.rollCalls) this.tickNight(dt, events);
-    else {
+    if (this.config.rollCalls) {
+      if (!this.gaze.isDead) this.tickNight(dt, events);
+    } else {
       if (!this.gaze.isDead) {
         const r = this.gaze.tick(dt);
         if (r !== TickResult.Idle && r !== TickResult.Safe) events.gaze.push(r);
@@ -275,6 +353,8 @@ export class ExamSession {
     }
 
     if (this.gaze.isDead) {
+      this.letters.close();
+      this.patrol?.endNight();
       this._phase = SessionPhase.Died;
       this.death = this.curve.evaluate(this.run.nextDeathOrdinal);
       events.died = true;
@@ -282,18 +362,18 @@ export class ExamSession {
     }
     if (this.clock.isOver) {
       events.timeUp = true;
+      this.patrol?.endNight();
       this._phase = SessionPhase.Submitted;
     }
   }
 
   private tickNight(dt: number, events: SessionEvents): void {
-    this.rollCall.elapse(dt);
     const window = this.warning;
     const result = this.gaze.tick(window ? Math.min(dt, window.remaining) : dt, true);
     if (result !== TickResult.Idle && result !== TickResult.Safe) events.gaze.push(result);
 
     if (window) {
-      const holding = this.breathingHeld && this.gaze.state === GazeState.Paper;
+      const holding = this.breathingHeld && !this.phoneOut && this.gaze.state === GazeState.Paper;
       if (window.kind === 'call') {
         events.call = this.rollCall.tick(dt, 0, holding);
         if (events.call) this.resolveWarning(window.kind, events.call === 'safe', events);
@@ -307,12 +387,12 @@ export class ExamSession {
 
     // Start at most one timer. Its first displayed frame always has the full
     // reaction time, even when a long frame triggered the sighting.
-    if (this.inputLocked || this.recovery > 0) return;
+    if (this.inputLocked || this.recovery > 0 || this.callGap > 0 || this.teacherActing) return;
     if (this.gaze.activeGaze === GazeKind.Anomaly) {
       this.pending = new DefenseWindow('anomaly');
     } else if (this.gaze.activeGaze === GazeKind.Teacher) {
       if (this.gaze.state !== GazeState.Paper) this.pending = new DefenseWindow('glare');
-    } else if (this.patrol && this.patrol.suspicion >= 1) {
+    } else if (!this.config.useLetters && this.patrol && this.patrol.suspicion >= 1) {
       this.pending = new DefenseWindow('teacher');
     } else {
       this.tickListeningRule(dt, events);
@@ -326,9 +406,10 @@ export class ExamSession {
     this.pending = null;
     this.listeningOffPaper = 0;
     this.gaze.injectGaze(GazeKind.None);
-    // A successful call already required sustained, uninterrupted calm.
-    // Keep answer-triggered calls responsive; space out all penalties.
-    this.recovery = kind === 'call' && safe ? 0 : 1.25;
+    // 成功点名后的空当只推迟防御。没有下一次防御在排队时，照常走路、检查和抓捕。
+    if (kind === 'call' && safe) {
+      if (this.config.useLetters) this.callGap = 1.25;
+    } else this.recovery = 1.25;
     if (safe) {
       events.defended = kind;
       if (this.patrol) this.patrol.suspicion = 0;
@@ -352,7 +433,7 @@ export class ExamSession {
     this.gaze.setState(GazeState.Paper);
   }
 
-  private tickPatrol(dt: number, events: SessionEvents, phoneStart: number): void {
+  private tickPatrol(dt: number, events: SessionEvents, phoneStart: number, callDue: boolean): void {
     const patrol = this.patrol!;
     let ringing = false;
     let keyTones = 0;
@@ -362,18 +443,24 @@ export class ExamSession {
       else if (e.kind === PhoneEventKind.Key && e.audible) keyTones++;
     }
     const patrolStart = events.patrol.length;
-    // Keep walking and animating, but do not build a second threat while
-    // another one owns the defense window or the player is recovering.
-    const quiet = this.config.rollCalls && (!!this.warning || this.recovery > 0 || this.gaze.activeGaze !== GazeKind.None);
+    // 点名和异视先处理完。夜考暂停巡查，避免在玩家应对其他事件时完成转头。
+    const quiet = this.config.rollCalls && (!!this.warning || this.recovery > 0 || this.gaze.activeGaze !== GazeKind.None ||
+      (callDue && !this.teacherActing && this.callGap === 0));
+    const visibleAtStart = this.bookVisible;
     patrol.tick(dt, {
-      warnBeforeCapture: this.config.rollCalls,
-      gaze: quiet ? GazeState.Paper : this.gaze.state,
+      warnBeforeCapture: this.config.rollCalls && !this.config.useLetters,
+      interrupted: quiet,
+      deferStop: this.callGap > 0 && (callDue || this.director.secondsToNext <= 0),
+      teacherInView: this.teacherInView,
+      gaze: quiet ? GazeState.Paper : this.phoneOut || this.seenOnOpen ? GazeState.Phone : this.gaze.state,
       lookingAtTeacher: this.lookingAtTeacher,
       exposure: quiet ? 0 : this.gaze.exposure,
       ringing: !quiet && ringing,
       keyTones: quiet ? 0 : keyTones,
       listening: this.clock.inListening,
     }, this.gaze, events.patrol, events.gaze);
+    if (this.config.useLetters) this.trackBook(dt, visibleAtStart);
+    if (dt > 0) this.seenOnOpen = false;
     for (let i = patrolStart; i < events.patrol.length; i++) {
       if (events.patrol[i].kind !== PatrolEventKind.Caught) continue;
       this.onCaptured(events);
@@ -391,7 +478,12 @@ export class ExamSession {
   }
 
   submit(): void {
-    if (this._phase === SessionPhase.Running && !this.warning && !this.breathingHeld && this.enoughFilled) this._phase = SessionPhase.Submitted;
+    if (this._phase === SessionPhase.Running && !this.warning && !this.seenOnOpen && !this.inputLocked &&
+      !this.breathingHeld && this.enoughFilled) {
+      if (this.config.useLetters && this.filled === this.questions.length && !this.finalChoice) return;
+      this.patrol?.endNight();
+      this._phase = SessionPhase.Submitted;
+    }
   }
 
   get score(): number {

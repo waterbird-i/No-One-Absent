@@ -14,6 +14,7 @@
  *   CHROME_BIN   指定 Chrome 可执行文件（默认 macOS 的 Google Chrome）
  *   SMOKE_HEADED=1  不带头跑（看得到画面，用来排查）
  *   SMOKE_URL=https://…  改测一个已经发出去的地址（不构建、不起本地服务）
+ *   SMOKE_KEEP_PROFILE=1  保留本次独立的 Chrome 临时目录，便于检查
  */
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -52,7 +53,9 @@ function fillRows(g, count, wrong=false, defend=true) {
     g.togglePhone();
     g.select((choice+Number(wrong))%4);
     g.update(.05);
-    if(defend && s.rollCall?.active){
+    if(defend && s.rollCall.due(s.filled)){
+      for(let j=0;j<125 && !s.rollCall.active;j++)g.update(.1);
+      if(!s.rollCall.active)throw new Error('Queued call never started on row '+(i+1));
       g.setDefense(true);
       for(let j=0;j<20;j++)g.update(.1);
       g.setDefense(false);
@@ -216,26 +219,106 @@ async function main() {
     const down = (code) => ev('Input.dispatchKeyEvent',{type:'keyDown', code});
     const up = (code) => ev('Input.dispatchKeyEvent',{type:'keyUp', code});
     const tap = async code => { await down(code); await up(code); };
-    const step = name => until('practice: '+name, () => evaluate('window.__aplus.practice?.step==='+JSON.stringify(name)), 6500);
+    const step = name => until('practice: '+name, () => evaluate('window.__aplus.practice?.step==='+JSON.stringify(name)), 16000);
     await capture('menu');
     check('first visit explains the practice option', await evaluate('document.getElementById("gate").textContent===window.__aplus.table.get("ui.menu.train")'));
     await tap('KeyH');
     await sleep(300); await capture('manual');
     check('manual opens from the keyboard',await evaluate('document.querySelectorAll("#hint.open h3").length===4'));
+    check('the manual saves full anomaly guidance independently from scare mode',await evaluate(`(()=>{
+      const input=document.getElementById('always-anomaly-help'), mode=localStorage.getItem('night.scare');
+      if(!input || input.checked)return false;
+      input.click();
+      const on=localStorage.getItem('night.anomalyHints')==='full';
+      input.click();
+      return on && localStorage.getItem('night.anomalyHints')==='auto' && mode===localStorage.getItem('night.scare');
+    })()`));
     await tap('Escape');
-    await evaluate('document.getElementById("gate").click(); true');
+    // 主动模拟浏览器拒绝指针锁定，在无头模式下也能验证真实的拖动和点击路径。
+    const startDragging = () => evaluate(`(()=>{
+      const canvas=document.getElementById('game'), request=canvas.requestPointerLock;
+      canvas.requestPointerLock=()=>Promise.reject(new Error('pointer lock unavailable'));
+      document.getElementById('gate').click();
+      canvas.requestPointerLock=request;
+      return true;
+    })()`);
+    await startDragging();
     await until('started guided rehearsal',()=>evaluate('!window.__aplus.paused && window.__aplus.practice?.step==="raise"'),5000);
     await sleep(300); await capture('practice');
-    await evaluate('window.__aplus.look(0,-520); true');
+    // 走浏览器的指针事件链，直接调用 look 或合成 mousemove 会漏掉被取消的 pointerdown。
+    const drag = async (x, y, dx, dy) => {
+      await ev('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await ev('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await ev('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x+dx, y: y+dy, button: 'left', buttons: 1 });
+      await ev('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x+dx, y: y+dy, button: 'left', buttons: 0, clickCount: 1 });
+    };
+    await drag(400, 340, 210, 0);
+    await until('sideways drag only asks for recentering',()=>evaluate('window.__aplus.practice.step==="raise" && document.getElementById("step-key").textContent==="←"'),3000);
+    await drag(610, 340, -210, -218);
     await step('lower');
-    await evaluate('window.__aplus.look(0,540); true');
+    check('a short drag levels the view', await evaluate('Math.abs(window.__aplus.view.pitchDeg)<1'));
+    await drag(400, 122, 0, 218);
     await step('open');
-    await tap('Space'); await step('close');
-    check('practice received its first letter',await evaluate('window.__aplus.session.letters.hasRead(0)'));
+    check('left drag raises and lowers the view without pointer lock',await evaluate('!document.pointerLockElement && window.__aplus.session.gaze.state==="paper"'));
+    await tap('Space'); await step('watch');
+    const letter = await evaluate('window.__aplus.session.letters.answer');
+    check('practice received its first letter',/^[A-D]$/.test(letter));
     await sleep(160); await capture('practice-phone');
-    await tap('Space'); await step('answer');
-    await tap('Digit2'); await step('flip');
-    await tap('KeyS'); await step('defend');
+    await tap('KeyH');
+    check('H pauses the practice before the first turn',await evaluate(`window.__aplus.paused &&
+      window.__aplus.practice.step==='watch' && document.getElementById('hint').classList.contains('open')`));
+    await tap('KeyH');
+    await startDragging();
+    await until('resume at the same window',()=>evaluate('!window.__aplus.paused && window.__aplus.practice.step==="watch"'));
+    await drag(650, 340, -500, -218);
+    await until('guide turns back from the wrong side',()=>evaluate('window.__aplus.practiceDirection==="right" && document.getElementById("step-key").textContent==="→"'),3000);
+    await drag(150, 122, 500, 0);
+    await drag(200, 240, 385, -22);
+    await step('pages');
+    check('the rehearsal points at the window and magnifies the book',await evaluate('!document.getElementById("window-cue").hidden && window.__aplus.view.camera.fov<.9'));
+    check('the first demo opens white pages while the shoulder stays turned away',
+      await evaluate('window.__aplus.session.patrol.openingBook>.95 && !window.__aplus.session.patrol.loweringBook && window.__aplus.teacher.pages.isVisible'));
+    await capture('practice-other');
+    await tap('KeyS'); await step('pause');
+    check('the second practice letter waits halfway', await evaluate('window.__aplus.session.canKeepLetter && window.__aplus.session.letters.row===1'));
+    await tap('Space'); await step('resume');
+    await tap('Space'); await step('receive');
+    check('reopening resumes the original preview',await evaluate('window.__aplus.session.letters.resuming'));
+    await step('close');
+    check('turning to the hall leaves the phone in the lap', await evaluate(`(()=>{
+      const g=window.__aplus;
+      return g.phoneOut && g.session.gaze.state==='looking_around' && g.phone.root.parent.name==='phone.lap' &&
+        g.phone.cuff.isVisible && g.session.patrol.checkingWindow && g.session.patrol.loweringBook>.8 && !g.session.gaze.timesRecorded;
+    })()`));
+    await capture('practice-window');
+    await tap('Space'); await step('return');
+    check('closing removes the cuff light without lowering the camera',await evaluate('!window.__aplus.phoneOut && !window.__aplus.phone.cuff.isVisible && window.__aplus.view.pitchDeg<0'));
+    await drag(585, 100, -385, 240);
+    await step('answer');
+    check('the window guide clears on return to the desk',await evaluate('document.getElementById("window-cue").hidden && !window.__aplus.view.practiceTarget'));
+    const wrong = ('ABCD'.indexOf(letter) + 1) % 4;
+    await tap('Digit'+(wrong + 1));
+    check('wrong pencil mark stays on the first practice row',
+      await evaluate(`window.__aplus.practice.step==='answer' && !window.__aplus.paper.current && window.__aplus.session.questions[0].selected===${wrong}`));
+    await tap('Space');
+    check('the first letter can be reviewed without another delivery',await evaluate('window.__aplus.session.letters.answer')===letter &&
+      await evaluate('window.__aplus.session.letters.count===2'));
+    await tap('Space');
+    await ev('Input.dispatchKeyEvent',{type:'keyDown', code:'Key'+letter, key:letter, modifiers:8});
+    await up('Key'+letter); await step('flip');
+    check('shifted practice answer moves the pencil to the next empty row',
+      await evaluate('window.__aplus.session.questions[0].isCorrect && window.__aplus.paper.current===1'));
+    await step('defend');
+    check('a quick glance between frames interrupts a held breath', await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.setDefense(true);
+      for(let i=0;i<4;i++)g.update(.1);
+      const progress=g.warning.progress;
+      g.look(0,-470);g.look(0,470);
+      const reset=g.warning.progress===0;
+      g.setDefense(false);
+      return progress>0 && reset;
+    })()`));
     await down('KeyF'); await sleep(430); await up('KeyF');
     check('releasing early resets the defense',await evaluate('window.__aplus.warning?.progress===0'));
     await evaluate('for(let i=0;i<90;i++) window.__aplus.update(.1); true');
@@ -245,7 +328,67 @@ async function main() {
     await down('Enter');
     await until('real paper',()=>evaluate('!window.__aplus.practice'),5000);
     await up('Enter');
+    check('the objective survives the first broadcast',await evaluate('!document.getElementById("guide-keys").hidden && document.getElementById("guide-keys").textContent===window.__aplus.table.get("ui.practice.live")'));
     check('real exam restores phone, answers and time',await evaluate('(()=>{ const g=window.__aplus;return !g.runComplete && !g.paused && !g.session.letters.count && !g.session.filled && g.session.clock.gameSeconds<5; })()'));
+    await evaluate('window.__aplus.startPractice();true');
+    await tap('KeyG');
+    check('skipping practice also restores a fresh exam',await evaluate('!window.__aplus.practice && !window.__aplus.session.filled && !window.__aplus.session.letters.count'));
+    check('dragging does not mark the card, clicking uses the pointer even off center',await evaluate(`(async()=>{
+      const g=window.__aplus, canvas=document.getElementById('game');
+      if(!canvas.classList.contains('drag'))return false;
+      const x=canvas.clientWidth/2+canvas.clientHeight*.175, y=canvas.clientHeight*.20;
+      const mouse=(name,buttons,dx=0,dy=0)=>canvas.dispatchEvent(new MouseEvent(name,{button:0,buttons,clientX:x,clientY:y,movementX:dx,movementY:dy,bubbles:true}));
+      g.restartRun(4242);
+      g.togglePhone();g.session.letters.tick(2.5);g.togglePhone();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const hit=g.paper.hitTest(x,y);
+      if(hit?.row!==0 || hit?.choice!==3 || g.paper.hitTestAtCenter()?.row===0)return false;
+      const pitch=g.view.pitchDeg;
+      mouse('mousedown',1);mouse('mousemove',1,0,-48);
+      const turned=g.view.pitchDeg<pitch-3;
+      mouse('mousemove',1,0,48);mouse('mouseup',0);
+      if(!turned || g.session.filled)return false;
+      mouse('mousedown',1);mouse('mouseup',0);
+      return g.session.questions[0].selected===3 && g.paper.current===1;
+    })()`));
+    check('number keys, uppercase keys, shortcuts and a held-open phone respect the active row',await evaluate(`(()=>{
+      const g=window.__aplus;
+      const key=(code,value,extra={})=>window.dispatchEvent(new KeyboardEvent('keydown',{code,key:value,...extra}));
+      g.restartRun(4242);
+      g.togglePhone();g.session.letters.tick(2.5);
+      key('KeyD','D');key('Digit4','4');
+      if(g.session.filled)return false;
+      g.togglePhone();
+      key('KeyA','a',{ctrlKey:true});key('KeyB','b',{isComposing:true});
+      g.look(0,-485);key('Digit3','3');
+      if(g.session.filled)return false;
+      g.look(0,485);key('Digit3','3');
+      if(g.session.questions[0].selected!==2 || g.paper.current!==1)return false;
+      key('KeyW','w');key('KeyB','b',{repeat:true});
+      if(g.session.questions[0].selected!==2 || g.paper.current!==0)return false;
+      key('Numpad1','1');
+      if(g.session.questions[0].selected!==0)return false;
+      key('KeyW','w');key('KeyD','D');
+      return g.session.questions[0].selected===3 && g.session.filled===1;
+    })()`));
+    check('the pencil waits on 04 through message 05 and taps only after looking back', await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(1);
+      const {paper,session:s}=g;
+      g.flip(3);
+      const tip=paper.pencil.position.y;
+      g.togglePhone();s.letters.tick(2.5);
+      g.flip(1);s.letters.tick(2.5);
+      if(s.letters.row!==4 || !s.letters.answer || paper.current!==3 || paper.pencil.position.y!==tip)return false;
+      g.look(0,-480);g.togglePhone();
+      for(let i=0;i<8;i++)g.update(.1);
+      if(paper.accentLeft || !paper.returning || paper.current!==3)return false;
+      g.look(0,480);g.update(.05);
+      if(paper.accentLeft<.5 || paper.returning || paper.pencil.isPickable)return false;
+      g.flip(1);g.select(2);
+      return s.questions[3].selected===-1 && s.questions[4].selected===2 && paper.current===5 &&
+        !paper.accentLeft && paper.pencil.position.y<tip;
+    })()`));
     await evaluate('window.__aplus.restartRun(4242); true;');
   }
   // 无头里 requestPointerLock 不可靠，所以直接解除暂停（指针锁本身是浏览器行为，不是游戏逻辑）。
@@ -253,6 +396,21 @@ async function main() {
   await until('session running', () => evaluate('window.__aplus.session.phase === "running"'), 15000);
   check('session is running', true);
 
+  check('Shen GLB changes expression and lowers the register in the cover pose',await evaluate(`(()=>{
+    const g=window.__aplus,t=g.teacher,scene=g.view.camera.getScene();
+    const face=scene.getMeshByName('shen.portrait'),book=scene.getMeshByName('shen.register');
+    if(!face || !book || !scene.getMeshByName('shen.trim')?.skeleton)return false;
+    const pose={...g.pose,reading:false,scare:false,speed:0,inspect:0,press:0,brace:0,lower:0,pages:0,outside:false,rage:0};
+    try {
+      t.update(0,{...pose,cover:false},true);
+      const smile=face.getVerticesData('position').slice();
+      const lifted=book.computeWorldMatrix(true).m[13];
+      t.update(0,{...pose,cover:true},true);
+      const cold=face.getVerticesData('position');
+      return lifted-book.computeWorldMatrix(true).m[13]>.25 && cold.every(Number.isFinite) &&
+        cold.some((v,i)=>smile[i]-v>.003) && t.faceWorld().asArray().every(Number.isFinite);
+    } finally { t.update(0,g.pose,true); }
+  })()`));
   check('hair and dress move with the proctor', await evaluate('["shen.dress","shen.hair","shen.filaments"].every(n=>window.__aplus.teacher.root.getChildMeshes().some(m=>m.name===n && m.skeleton?.bones.length>=17 && m.getTotalVertices()>1000))'));
   check('hair layers have finite geometry and normalized bone weights',await evaluate(`(()=>{
     const scene=window.__aplus.view.camera.getScene();
@@ -406,6 +564,64 @@ async function main() {
     check('benchmark clean', !problems.length, problems.join(','));
     return;
   }
+  const spatialAudio=await evaluate(`(async()=>{
+    const g=window.__aplus,l=g.room.layout;
+    g.audio.unlock();
+    const results={};
+    const cues=[['hallStep',l.hallX,l.hallPlayerStop],['doorLatch',l.hallWallX,l.hallDoors[1]],
+      ['windowFrame',l.hallWallX,l.hallPlayerStop],['sleeve',-1.6,1.2],
+      ['closeRegister',1.6,1.2],['rainGlass',l.outerWindow.x,l.outerWindow.z]];
+    for (const [name,x,z] of cues) {
+      const ctx=new OfflineAudioContext(2,44100,44100);
+      ctx.listener.setPosition(l.playerEye.x,l.eyeHeight,-l.playerEye.z);
+      ctx.listener.setOrientation(0,0,1,0,1,0);
+      const audio=new g.audio.constructor();
+      audio.ctx=ctx;audio.noiseBuffer=g.audio.noiseBuffer;
+      audio.breathBus=ctx.createGain();
+      audio.sfx=ctx.createGain();audio.sfx.connect(ctx.destination);
+      audio[name](x,z);
+      const result=await ctx.startRendering();
+      const power=[0,1].map(c=>{
+        const data=result.getChannelData(c);
+        return data.reduce((s,v)=>s+v*v,0);
+      });
+      results[name]=power;
+    }
+    return results;
+  })()`);
+  const soundOK = Object.values(spatialAudio).every(([left,right])=>Number.isFinite(left+right) && left+right>.00001);
+  check('all six spatial cues render non-silent, finite audio',soundOK);
+  const snap = await evaluate(`(async()=>{
+    const g=window.__aplus, ctx=new OfflineAudioContext(1,9600,48000), audio=new g.audio.constructor();
+    audio.ctx=ctx; audio.sfx=ctx.createGain(); audio.sfx.connect(ctx.destination);
+    audio.noiseBuffer=g.audio.noiseBuffer; audio.breathBus=ctx.createGain();
+    audio.forcedClose();
+    const samples=(await ctx.startRendering()).getChannelData(0);
+    const power=(a,b)=>samples.slice(a*48,b*48).reduce((s,x)=>s+x*x,0)/((b-a)*48);
+    return [power(0,40), power(57,59), power(59,94), power(105,150)];
+  })()`);
+  // Web Audio 的指数包络以非零值收尾。要求尾音功率低于卡扣至少 40 dB。
+  check('forced close has a desk impact and a separate latch before the scare',
+    snap.every(Number.isFinite) && snap[0]>.0001 && snap[2]>.0001 && snap[2]>snap[1]*100 &&
+    snap[3]<snap[2]*.0001, JSON.stringify(snap));
+  const breath = await evaluate(`(async()=>{
+    const g=window.__aplus,ctx=new OfflineAudioContext(1,48000,48000);
+    const audio=new g.audio.constructor(), constant=ctx.createConstantSource();
+    audio.ctx=ctx;audio.breathBus=ctx.createGain();
+    constant.connect(audio.breathBus).connect(ctx.destination);
+    constant.start();
+    audio.softenBreath();
+    const held=ctx.suspend(.2);
+    const rendered=ctx.startRendering();
+    await held;audio.softenBreath();await ctx.resume();
+    const data=(await rendered).getChannelData(0);
+    return [.02,.06,.4,.56,.74,.95].map(t=>data[Math.round(t*48000)]);
+  })()`);
+  check('breath drops 6 dB, overlapping cues extend the hold and restore the same level',
+    breath.every((v,i)=>Math.abs(v-[.75,.5,.5,.5,.75,1][i])<.02),JSON.stringify(breath));
+  check('facing the board puts hallway footsteps on the right and the rain pane on the left',
+    spatialAudio.hallStep[1]>spatialAudio.hallStep[0] && spatialAudio.rainGlass[0]>spatialAudio.rainGlass[1],
+    JSON.stringify({hall:spatialAudio.hallStep,rain:spatialAudio.rainGlass}));
   for (const mode of ['fast','high','auto']) {
     const pass = await evaluate(`(async()=>{
       const el=document.getElementById('graphics');
@@ -416,6 +632,10 @@ async function main() {
         g.room.sun.shadowEnabled===(el.value!=='fast') && !!fx.grainEnabled===(el.value==='high');
     })()`);
     check('render preset '+mode,pass);
+    if (!await evaluate('window.__engine.isWebGPU')) {
+      const error = await evaluate('window.__engine.getError()');
+      check('no WebGL error after switching to '+mode, error===0, String(error));
+    }
   }
   check('F3 toggles the frame counter',await evaluate(`(()=>{
     const fps=document.getElementById('fps');
@@ -425,10 +645,14 @@ async function main() {
   await sleep(500);
   await capture('paper');
   console.log('[4/5] driving the core loop');
+  await evaluate('window.__aplus.restartRun(4242); true;');
   check('unread rows cannot be filled',await evaluate('(()=>{const g=window.__aplus;g.select(1);return g.session.filled===0;})()'));
   await evaluate('window.__aplus.togglePhone(); true;');
   check('space opened the phone', await evaluate('window.__aplus.phoneOut === true'));
   await until('first text message', () => evaluate('window.__aplus.session.letters.storyNumber===1'),12000);
+  check('story appears before the answer or receipt',await evaluate('!window.__aplus.session.letters.answer && !window.__aplus.session.letters.count'));
+  await capture('phone-preview');
+  await until('first full receipt',()=>evaluate('window.__aplus.session.letters.hasRead(0)'),6000);
   await capture('phone');
   check('received answer on phone',await evaluate('/^[A-D]$/.test(window.__aplus.session.letters.answer)'));
   await evaluate('window.__aplus.pressPhone("down"); true;');
@@ -437,23 +661,37 @@ async function main() {
   check('closing hides the answer', await evaluate('!window.__aplus.phoneOut && !window.__aplus.session.letters.answer'));
 
   // 翻题 + 作答 + 交卷。
-  await evaluate('window.__aplus.select(0); true;');
+  await ev('Input.dispatchKeyEvent', {type:'keyDown', code:'KeyA', key:'a'});
+  await ev('Input.dispatchKeyEvent', {type:'keyDown', code:'KeyA', key:'a', autoRepeat:true});
+  await ev('Input.dispatchKeyEvent', {type:'keyUp', code:'KeyA', key:'a'});
   const answered = await evaluate('window.__aplus.session.questions.filter((q) => q.selected >= 0).length');
-  check('picked an answer', answered >= 1, answered + ' answered');
+  check('lowercase a fills one row even on key repeat', answered === 1 && await evaluate('window.__aplus.session.questions[0].selected===0'), answered + ' answered');
   if (await evaluate('!!window.__aplus.session.rollCall')) {
-    await evaluate('window.__aplus.select(1); true;');
+    await ev('Input.dispatchKeyEvent', {type:'keyDown', code:'Numpad2', key:'2', isKeypad:true});
+    await ev('Input.dispatchKeyEvent', {type:'keyUp', code:'Numpad2', key:'2', isKeypad:true});
+    check('numpad two still selects B',await evaluate('window.__aplus.session.questions[1].selected===1'));
     await until('roll call', () => evaluate('window.__aplus.session.rollCall.active'));
     await sleep(650);
     await capture('warning');
     check('visible advance warning before the ghost',await evaluate('!document.getElementById("threat").hidden && window.__aplus.warning?.kind==="call" && !window.__aplus.haunting.ghost.isEnabled()'));
-    await until('warning window has elapsed',()=>evaluate('window.__aplus.session.rollCall.elapsed>3.9'),8000);
+    await until('warning window has elapsed',()=>evaluate('window.__aplus.session.rollCall.elapsed>3.3'),8000);
     await capture('ghost');
     check('ghost model is visible', await evaluate('window.__aplus.view.camera.getScene().getTransformNodeByName("rollCall").getChildMeshes().some(m => m.isEnabled() && m.getTotalVertices() > 0)'));
-    await evaluate('window.__aplus.togglePhone(); true');
+    await evaluate('window.__aplus.look(0,-470); window.__aplus.togglePhone(); true');
     await ev('Input.dispatchKeyEvent', {type: 'keyDown', key: 'f', code: 'KeyF'});
+    check('F never moves the head or closes the phone', await evaluate('window.__aplus.phoneOut && window.__aplus.view.pitchDeg<0 && !window.__aplus.warning.progress'));
+    await ev('Input.dispatchKeyEvent', {type:'keyDown', code:'Space', key:' '});
+    await ev('Input.dispatchKeyEvent', {type:'keyUp', code:'Space', key:' '});
+    await evaluate('window.__aplus.look(0,470); true');
     await sleep(550);
-    check('F puts away the phone and interrupts the approach', await evaluate('!window.__aplus.phoneOut && !window.__aplus.haunting.ghost.isEnabled() && window.__aplus.warning.progress>0'));
+    check('closed phone and manual look down permit defense', await evaluate('!window.__aplus.phoneOut && !window.__aplus.haunting.ghost.isEnabled() && window.__aplus.warning.progress>0'));
     await capture('holding');
+    check('opening and closing between frames resets the call progress',await evaluate(`(()=>{
+      const g=window.__aplus;
+      if(!g.warning?.progress)return false;
+      g.togglePhone();g.togglePhone();
+      return !g.warning.progress && !g.phoneOut && g.session.breathingHeld;
+    })()`));
     await until('survived roll call', () => evaluate('window.__aplus.session.rollCall.escaped === 1'), 10000);
     await ev('Input.dispatchKeyEvent', {type: 'keyUp', key: 'f', code: 'KeyF'});
     check('held breath avoids mark', await evaluate('window.__aplus.session.gaze.timesRecorded === 0'));
@@ -588,38 +826,226 @@ async function main() {
       await evaluate('window.__aplus.update=window.__aplus.saved; true');
     }
   }
-    const defense = await evaluate(`(()=>{
+    const safeTurn = await evaluate(`(()=>{
       const g=window.__aplus;
       g.restartRun(4242);
-      g.session.patrol.suspicion=1;
+      const p=g.session.patrol;
+      for(let i=0;i<140 && !p.inspecting;i++)g.update(.05);
+      if(!p.inspecting || g.warning)return false;
       g.togglePhone();
-      for(let i=0;i<30 && !g.warning;i++)g.update(.05);
-      if(g.warning?.kind!=='teacher' || g.inCatch || !g.phoneOut) return false;
+      const screen=g.view.camera.getScene().getMeshByName('phone.screen');
+      for(let i=0;i<22;i++)g.update(.05);
+      const before=screen.computeWorldMatrix(true).getTranslation();
+      g.look(0,-475);
+      for(let i=0;i<22;i++)g.update(.05);
+      const after=screen.computeWorldMatrix(true).getTranslation();
+      if(!g.session.letters.hasRead(0) || g.warning || !g.phoneOut || !g.session.patrol.turning ||
+          before.subtract(after).length()>.008 || g.session.gaze.state!=='looking_around')return false;
       g.setDefense(true);
-      g.flip(1); g.select(1); g.togglePhone();
+      if(g.session.breathingHeld || !g.phoneOut)return false;
+      g.togglePhone();
+      for(let i=0;i<12;i++)g.update(.05);
+      return p.watchingPlayer && !g.warning && !g.inCatch && !g.phoneOut && !g.session.gaze.timesRecorded &&
+        g.view.pitchDeg<0 && !g.phone.light.intensity && g.session.questions[0].selected<0;
+    })()`);
+    check('a turn can be evaded by closing while looking up, with no F timer',safeTurn);
+    await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(4242);
+      g.session.gaze.injectGaze('anomaly');
+      g.update(.05);
+      g.togglePhone();
+      return true;
+    })()`);
+    await until('both anomaly defenses are explained',()=>evaluate(`document.getElementById('threat-act').textContent===
+      window.__aplus.table.get('ui.defense.choice')`),3000);
+    await evaluate(`(()=>{
+      const g=window.__aplus;
+      const {x,y,z}=g.anomaly.spot.subtract(g.room.eye);
+      const yaw=Math.atan2(x,z);
+      g.look(Math.atan2(Math.sin(yaw-Math.PI),Math.cos(yaw-Math.PI))/.0022,
+        (Math.atan2(-y,Math.hypot(x,z))-g.view.pitchDeg*Math.PI/180)/.0022);
+      return true;
+    })()`);
+    await until('the camera reaches the anomaly',()=>evaluate('window.__aplus.session.gaze.anomalyRepelProgress>.08'),4000);
+    check('the anomaly recognizes direct eye contact and stops asking the player to look down',
+      await evaluate(`document.getElementById('threat-act').textContent===window.__aplus.table.get('ui.defense.staring') &&
+        document.querySelector('#threat-hold kbd').hidden && parseInt(document.getElementById('threat-meter').textContent)>0`));
+    await until('the stare repels the anomaly',()=>evaluate('!window.__aplus.warning'),4200);
+    check('direct eye contact repels the anomaly without a mark',await evaluate('!window.__aplus.session.gaze.timesRecorded'));
+    await until('letter after stare',()=>evaluate('!!window.__aplus.session.letters.answer'),3000);
+    check('staring lets a letter arrive and clears the classmates’ reaction',await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.view.resetToPaper();g.update(.05);
+      return g.phoneOut && !!g.session.letters.answer && g.room.glancing.length===0;
+    })()`));
+    await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.togglePhone();
+      for(let i=0;i<13;i++)g.update(.1);
+      g.session.gaze.injectGaze('anomaly');g.update(.05);
+      return true;
+    })()`);
+    await until('a repeat anomaly asks who is watching',()=>evaluate(`document.getElementById('threat-act').textContent===
+      window.__aplus.table.get('ui.defense.find')`),3000,50);
+    await until('full choices return with enough time to hold F',()=>evaluate(`document.getElementById('threat-act').textContent===
+      window.__aplus.table.get('ui.defense.choice')`),5000,50);
+    check('the second anomaly still permits the fallback defense',await evaluate(`(()=>{
+      const g=window.__aplus, remaining=g.warning.remaining;
+      g.setDefense(true);
       for(let i=0;i<19;i++)g.update(.1);
       g.setDefense(false);
-      return !g.warning && !g.inCatch && !g.phoneOut && !g.session.gaze.timesRecorded &&
-        !g.session.patrol.catches && g.paper.current===0 && g.session.questions[0].selected<0;
+      return remaining>1.8 && remaining<=2.6 && !g.warning && !g.session.gaze.timesRecorded;
+    })()`));
+    const windowStop = await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(4242);
+      const s=g.session, p=s.patrol, scene=g.view.camera.getScene();
+      const cues=[];
+      const hooks=['hallStep','sleeve','closeRegister','windowFrame','doorLatch'];
+      const originals=hooks.map(k=>g.audio[k]);
+      hooks.forEach((k,i)=>g.audio[k]=function(...args){cues.push([k,...args]);return originals[i].apply(this,args)});
+      try {
+        for(let i=0;i<1200 && !(p.checkingWindow && p.z>1.4 && p.stateTime>=3.6 && p.loweringBook>.95);i++){
+          if(s.warning) {s.setGaze('paper');g.setDefense(true);}
+          else g.setDefense(false);
+          g.update(.1);
+        }
+        g.setDefense(false);
+        g.look(690,-484);
+        g.update(.05);g.update(.05);
+        const passage=scene.getMeshByName('hall.glass') && scene.getMeshByName('hall.door.0') &&
+          scene.getMeshByName('hall.door.1') && !scene.getMeshByName('corridorGlass');
+        const signals=hooks.every(k=>cues.some(cue=>cue[0]===k)) &&
+          cues.some(([k,x,z])=>k==='windowFrame' && x===s.layout.hallWallX && z>1.4);
+        const ready=!!passage && signals && p.checkingWindow && p.bracing>.95 && !p.watchingPlayer &&
+          g.pose.lean>0 && !s.warning && !g.inCatch && !s.gaze.timesRecorded &&
+          scene.transformNodes.filter(n=>n.name==='proctor').length===1;
+        g.saved=g.update;g.update=()=>{};
+        return {ready,signals,brace:p.bracing,z:p.z,time:p.stateTime};
+      } finally {hooks.forEach((k,i)=>g.audio[k]=originals[i]);}
     })()`);
-    check('teacher warning permits defense without forced camera or mark',defense);
+    check('one actor pauses behind real glass with positional footsteps, latch, sleeve, book and frame cues',windowStop.ready,JSON.stringify(windowStop));
+    if(process.env.SMOKE_SHOTS){
+      await sleep(290);await capture('window');
+      await evaluate(`(()=>{
+        const g=window.__aplus;g.room.hallDark=true;
+        for(let i=0;i<14;i++)g.present(.08);
+        return true;
+      })()`);
+      await sleep(250);await capture('window-dark');
+      await evaluate(`(()=>{
+        const g=window.__aplus;g.look(-690,484);g.togglePhone();
+        for(let i=0;i<15;i++)g.present(.08);
+        return true;
+      })()`);
+      await sleep(250);await capture('window-phone');
+      await evaluate('window.__aplus.togglePhone();window.__aplus.look(690,-484);true');
+    }
+    check('even with hall lights off the already focused teacher catches an opened phone immediately',await evaluate(`(()=>{
+      const g=window.__aplus,s=g.session,p=s.patrol;
+      g.update=g.saved; g.room.hallDark=true;
+      for(let i=0;i<21 && !p.watchingPlayer;i++)g.update(.05);
+      if(!p.inHall || !p.watchingPlayer || s.warning)return false;
+      g.togglePhone();
+      const opened=g.phoneOut;
+      g.update(.05);
+      return opened && !g.phoneOut && g.inCatch && s.gaze.timesRecorded===1 && p.catches===1 &&
+        p.x===s.layout.besidePlayer.x && !s.warning;
+    })()`));
+    check('the latch plays once, the pen writes under glare, and the heel follows release',await evaluate(`(()=>{
+      const g=window.__aplus, audio=g.audio;
+      const cues=[], names=['flip','forcedClose','whoosh','sting','pen','closeRegister','footstep'];
+      const originals=names.map(k=>audio[k]);
+      names.forEach(k=>audio[k]=()=>cues.push(k));
+      try {
+        for(const gentle of [true,false]){
+          g.gentle=gentle;
+          g.restartRun(4242);
+          const p=g.session.patrol;
+          for(let i=0;i<80 && !p.watchingPlayer;i++)g.update(.1);
+          if(!p.watchingPlayer)return false;
+          cues.length=0;
+          g.togglePhone();
+          if(!gentle)g.togglePhone();
+          g.update(.1);
+          if(g.phoneOut || cues[0]!=='forcedClose' || cues.includes('sting'))return false;
+          for(let i=0;i<60 && !cues.includes('pen');i++)g.update(.1);
+          if(g.pose.press!==1 || !p.watchingPlayer || !cues.includes('pen') || cues.includes('closeRegister'))return false;
+          for(let i=0;i<12 && p.watchingPlayer;i++)g.update(.1);
+          if(p.watchingPlayer || g.pose.press || cues.at(-1)!=='closeRegister')return false;
+          g.update(.1);
+          const expected=gentle?'forcedClose,pen,closeRegister,footstep':'forcedClose,whoosh,sting,pen,closeRegister,footstep';
+          if(cues.join(',')!==expected)return false;
+        }
+        return true;
+      } finally {g.gentle=false;names.forEach((k,i)=>audio[k]=originals[i]);}
+    })()`));
+    check('preview and rereading never replay vibration, the dropped latch or the blackout',await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(1);
+      const s=g.session,a=g.audio,vibrate=a.vibrate,latch=a.droppedLatch;
+      let buzzes=0,previews=0,drops=0;
+      a.vibrate=soft=>soft ? previews++ : buzzes++;
+      a.droppedLatch=()=>drops++;
+      const advance=n=>{for(let i=0;i<n;i++)g.update(.1)};
+      const received=row=>{s.letters.open(row);s.letters.tick(2.5);s.letters.close()};
+      try {
+        received(0);received(1);
+        g.paper.current=8;g.togglePhone();advance(5);
+        if(s.letters.storyNumber!==3 || s.letters.answer || drops || buzzes || previews)return false;
+        for(let i=0;i<16 && !s.letters.answer;i++)advance(1);
+        if(!s.letters.answer || drops!==1 || buzzes!==1 || previews!==1 || !g.phone.buzzing)return false;
+        g.flip(1);g.flip(-1);advance(3);g.togglePhone();
+        if(drops!==1 || buzzes!==1 || g.phone.buzzing)return false;
+        received(2);received(3);
+        g.paper.current=6;g.togglePhone();advance(5);
+        if(s.letters.storyNumber!==6 || s.letters.answer || g.room.hallDark)return false;
+        advance(17);
+        if(!g.room.hallDark || !s.letters.answer || buzzes!==2)return false;
+        g.room.hallDark=false;
+        g.togglePhone();g.togglePhone();advance(3);
+        return !g.room.hallDark && s.letters.count===6 && !!s.letters.answer && buzzes===2 && previews===2 && drops===1;
+      } finally { a.vibrate=vibrate;a.droppedLatch=latch; }
+    })()`));
+    check('the sixth new letter sends the same teacher to the rain window without a mark',await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(1);
+      const s=g.session,p=s.patrol;
+      for(let i=0;i<5;i++){s.letters.open(i);s.letters.tick(2.5);s.letters.close();}
+      g.paper.current=5;g.togglePhone();
+      for(let i=0;i<78 && !(p.atRainWindow && !p.outOfSight);i++)g.update(.1);
+      if(!s.phoneOut || !g.room.hallDark || !g.pose.cover || !p.atRainWindow || p.outOfSight)return false;
+      g.look(-781,-492);
+      for(let i=0;i<5;i++)g.update(.1);
+      g.saved=g.update;g.update=()=>{};
+      return !p.watchingPlayer && s.letters.count===6 && !s.gaze.timesRecorded &&
+        g.pose.x===s.layout.outerWindow.x && g.teacher.root.isEnabled();
+    })()`));
+    if(process.env.SMOKE_SHOTS){await sleep(280);await capture('rain-window');}
+    check('looking through the curtain does not shorten or prolong the visit',await evaluate(`(()=>{
+      const g=window.__aplus,p=g.session.patrol;
+      g.update=g.saved;
+      for(let i=0;i<26;i++)g.update(.1);
+      const covered=p.atRainWindow && p.rainCurtain>.9;
+      g.update(.1);
+      return covered && !p.atRainWindow && !p.rainPrint && !g.session.gaze.timesRecorded;
+    })()`));
     const catchPose=await evaluate(`(()=>{
       const g=window.__aplus,s=g.view.camera.getScene();
       g.restartRun(4242);
       const skin=s.getMeshByName('shen.portrait').material;
       const tears=s.getMeshByName('shen.tears');
       const calm=skin.diffuseTexture;
-      g.session.patrol.suspicion=1;
+      const p=g.session.patrol;
+      for(let i=0;i<220 && !p.watchingPlayer;i++)g.update(.05);
+      if(!p.watchingPlayer || g.warning)return false;
       g.togglePhone();
-      let warned=false;
-      for(let i=0;i<145 && !tears.isVisible;i++){
-        if(g.warning?.kind==='teacher'){
-          if(skin.diffuseTexture!==calm)return false;
-          warned=true;
-        }
+      for(let i=0;i<15 && !tears.isVisible;i++){
+        if(g.warning)return false;
         g.update(.05);
       }
-      if(!warned || !g.inCatch || !tears.isVisible || skin.diffuseTexture===calm)return false;
+      if(!g.inCatch || !tears.isVisible || skin.diffuseTexture===calm || g.session.gaze.timesRecorded!==1)return false;
       const first=tears.getVerticesData('position').slice();
       for(let i=0;i<10;i++)g.update(.05);
       const second=tears.getVerticesData('position');
@@ -664,6 +1090,18 @@ async function main() {
           s.getMeshByName('shen.portrait').material.diffuseTexture.name==='shen.calm';
       })()`));
     }
+    check('story props follow new mail and reset on a fresh paper',await evaluate(`(()=>{
+      const g=window.__aplus,r=g.room;
+      g.restartRun(4242);
+      const inbox=g.session.letters;
+      for(let i=0;i<9;i++){
+        inbox.open(i);inbox.tick(2.6);inbox.close();g.update(.05);
+        if(r.schoolbag.isEnabled()!==(i>=3) || r.failingTube.isEnabled()!==(i<4) ||
+          r.shoes.isEnabled()!==(i===4 || i===7))return false;
+      }
+      g.restartRun(4242);
+      return !r.schoolbag.isEnabled() && !r.shoes.isEnabled() && r.failingTube.isEnabled();
+    })()`));
     const restrained=await evaluate(`(()=>{
       const g=window.__aplus, mode=document.getElementById('scares');
       mode.value='gentle';mode.dispatchEvent(new Event('change'));
@@ -672,7 +1110,7 @@ async function main() {
       let visible=false;
       for(let i=0;i<85;i++){
         g.update(.1);
-        visible ||= g.haunting.ghost.isEnabled();
+        visible ||= g.haunting.ghost.isEnabled() || g.paperHaunting.hair.isVisible || g.paperHaunting.hand.isVisible;
       }
       const pass = g.gentle && !visible && g.session.gaze.timesRecorded===1 && !g.view.camera.getScene().getMeshByName('shen.tears').isVisible &&
         document.getElementById('flash').style.opacity==='0';
@@ -680,6 +1118,22 @@ async function main() {
       return pass;
     })()`);
     check('gentle mode keeps the penalty without a jump scare',restrained);
+    check('gentle mode records a phone sighting without forced close-up, flash or sting',await evaluate(`(()=>{
+      const g=window.__aplus;
+      g.restartRun(4242);g.gentle=true;
+      let loud=false;
+      const sting=g.audio.sting, rush=g.audio.whoosh;
+      g.audio.sting=g.audio.whoosh=()=>{loud=true;};
+      try {
+        const p=g.session.patrol;
+        for(let i=0;i<150 && !p.watchingPlayer;i++)g.update(.1);
+        g.togglePhone();g.update(.1);
+        if(g.inCatch || g.phoneOut || g.session.gaze.timesRecorded!==1 || g.view.forced || g.teacher.root.isEnabled())return false;
+        for(let i=0;i<17;i++)g.update(.1);
+        return !loud && g.teacher.root.isEnabled() && !g.view.forced && g.session.gaze.timesRecorded===1 &&
+          !g.view.camera.getScene().getMeshByName('shen.tears').isVisible && document.getElementById('flash').style.opacity==='0';
+      } finally {g.gentle=false;g.audio.sting=sting;g.audio.whoosh=rush;}
+    })()`));
   // 实测就是这样：新一轮刚建好还没 tick，phase 还是 not_started，于是 submit() 什么都不做
   // （它只认 running），看着像「交卷坏了」。
   await evaluate('window.__aplus.restartRun(4242); true;');
@@ -709,6 +1163,18 @@ async function main() {
     const endingIs = (ending) => evaluate('document.getElementById("verdict").textContent === window.__aplus.table.get("ui.ending.' + ending + '")');
     check('incorrect answers lead to repeat', await endingIs('repeat'));
     check('Tripo H2.5 desk clock loaded', await evaluate('window.__aplus.view.camera.getScene().getTransformNodeByName("deskClock").getChildMeshes().some(m => m.name === "TwinBellH25" && m.getTotalVertices() > 0)'));
+    const fiveRight = await evaluate(`(() => {
+      const g=window.__aplus;
+      g.restartRun(4242);g.paused=false;
+      window.fillRows(g,6);
+      g.flip(-1);
+      g.select((g.session.questions[5].selected+1)%4);
+      g.setSubmitHeld(true);
+      for(let i=0;i<13;i++)g.update(.1);
+      return g.runComplete && g.session.score===5 && g.session.filled===6;
+    })()`);
+    await until('five correct ending',()=>evaluate('window.__aplus.paused'),5000);
+    check('six filled with five correct leads to repeat',fiveRight && await endingIs('repeat'));
     const escaped = await evaluate(`(() => {
       const g = window.__aplus;
       g.restartRun(4242);
@@ -721,17 +1187,20 @@ async function main() {
     await until('ending screen', () => evaluate('window.__aplus.paused'), 5000);
     check('six correct answers lead to escape', escaped && await endingIs('escape'));
     await capture('escape');
-    const call = await evaluate(`(() => {
-      const g=window.__aplus;
-      g.restartRun(4242);g.paused=false;
-      window.fillRows(g,9);
-      g.togglePhone();
-      g.pressPhone('ok');
-      for(let i=0;i<45 && !g.runComplete;i++)g.update(.1);
-      return g.session.calledBack && g.session.score===9;
-    })()`);
-    await until('call ending',()=>evaluate('window.__aplus.paused'),8000);
-    check('nine rows and a call reach the rescue ending', call && await endingIs('perfect'));
+    for (const score of [8, 9]) {
+      const call = await evaluate(`(() => {
+        const g=window.__aplus;
+        g.restartRun(4242);g.paused=false;
+        window.fillRows(g,9);
+        if (${score}===8) g.select((g.session.questions[g.paper.current].selected+1)%4);
+        g.togglePhone();
+        g.pressPhone('ok');
+        for(let i=0;i<45 && !g.runComplete;i++)g.update(.1);
+        return g.session.calledBack && g.session.score===${score};
+      })()`);
+      await until('call ending',()=>evaluate('window.__aplus.paused'),8000);
+      check('a call with '+score+' correct answers reaches the rescue ending', call && await endingIs('perfect'));
+    }
     await capture('rescue');
     const retry = await evaluate(`(() => {
       const g = window.__aplus;
@@ -745,6 +1214,26 @@ async function main() {
         g.run.year < g.run.startYear && g.session.gaze.timesRecorded === 0;
     })()`);
     check('missing three calls restarts the exam in an earlier year', retry);
+    check('five deaths end at the lectern, then a new run restores the seat and hides the register',await evaluate(`(()=>{
+      const g=window.__aplus,c=g.view.camera,sting=g.audio.sting;
+      let loud=0;
+      g.audio.sting=()=>loud++;
+      try {
+        g.restartRun(4242);
+        for(let n=1;n<=5;n++){
+          for(let i=0;i<3;i++)g.session.gaze.recordViolation();
+          g.update(.05);
+          if(g.death?.presentation.deathOrdinal!==n)return false;
+          for(let i=0;i<40 && g.death.elapsed<g.death.presentation.leadInSilenceSeconds+.4;i++)g.update(.05);
+          if(g.ledger.isEnabled()!==(n===5) || g.teacher.root.isEnabled()!==(n<5))return false;
+          if(n===5 && (c.position.z>=-3 || c.position.y<1.7))return false;
+          for(let i=0;i<80 && g.dying;i++)g.update(.1);
+        }
+        if(!g.runComplete || g.run.heldBackCount!==1 || loud!==3)return false;
+        g.restartRun(4242);g.update(.05);
+        return c.position.equals(g.room.eye) && !g.ledger.isEnabled() && !g.runComplete;
+      } finally {g.audio.sting=sting;}
+    })()`));
     check('reading lowers the eyelids and looking up restores the glints',await evaluate(`(()=>{
       const g=window.__aplus, teacher=g.teacher, scene=g.view.camera.getScene();
       const lids=scene.getMeshByName('shen.lids'), skin=scene.getMeshByName('shen.portrait').material;
@@ -780,7 +1269,7 @@ async function cleanup() {
   try { cdp?.close(); } catch { /* ignore */ }
   try { chrome?.kill('SIGKILL'); } catch { /* ignore */ }
   try { vite?.kill('SIGKILL'); } catch { /* ignore */ }
-  if (chromeProfile) { try { rmSync(chromeProfile, { recursive: true, force: true }); } catch { /* ignore */ } }
+  if (chromeProfile && process.env.SMOKE_KEEP_PROFILE !== '1') { try { rmSync(chromeProfile, { recursive: true, force: true }); } catch { /* ignore */ } }
 }
 
 let exitCode = 1;

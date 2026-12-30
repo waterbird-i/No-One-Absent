@@ -61,6 +61,12 @@ export class GazeDirector {
   private readonly rng: DeterministicRng;
   private teacherIn: number;
   private anomalyIn: number;
+  private firstAnomaly = true;
+
+  /** 第三封只提前首次异视，慢读已经遇到过就不再追加。 */
+  cueFirstAnomaly(): void {
+    if (this.firstAnomaly) this.anomalyIn = Math.min(this.anomalyIn, this.profile.cueLeadSeconds);
+  }
 
   constructor(profile: InvigilatorProfile | null, seed: number, anomalyIntensity: number) {
     this.profile = profile ?? InvigilatorProfile.podium();
@@ -107,6 +113,7 @@ export class GazeDirector {
       return;
     }
     if (this.anomalyIn <= 0) {
+      this.firstAnomaly = false;
       machine.injectGaze(GazeKind.Anomaly);
       this.anomalyIn = this.nextAnomalyInterval();
       if (this.teacherIn < this.profile.cueLeadSeconds) this.teacherIn = this.profile.cueLeadSeconds;

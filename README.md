@@ -10,18 +10,26 @@ Windows 在仓库根目录双击 **Play.cmd**，浏览器会打开本机预览�
 
 ### 第一次进考场
 
-点首页「序幕　拆开失物袋」查看前情，也可以直接选择「考前演练」。演练使用独立答题卡，没有贴脸惊吓，不计时。跟着左上角的提示完成抬头和低头、开盖读信、填涂、换行、屏息与交卷。完成后自动正式开考。按 G 可跳过演练，之后仍能重练。按 H 查看操作手册，Esc 暂停。
+点首页「序幕　拆开失物袋」查看前情，也可以直接选择「考前演练」。演练使用独立答题卡，没有贴脸惊吓，不计时。读完第一封可以先合盖，等你看向右边第三扇窗，沈老师会依次示范查空座和查你。看到白页后，开盖按 S 翻到第二封，跟随提示合盖再续收。超过 4 秒可以重练这一段。错过查你时的收机时机会自动合盖，只重演第二段。回到卷面可重读、改涂，填对后笔尖会移到第二行，留在这里就能练习点名和交卷。完成后自动正式开考。按 G 可跳过演练，之后仍能重练。按 H 查看操作手册，Esc 暂停。
 
 | 场景 | 操作 |
 | --- | --- |
-| 视角 | 移动鼠标抬头或低头。鼠标不能锁定时，按住左键拖动 |
-| 读信 | 按空格看当前行的短信，↑ / ↓ 切换行。行号与答案先出现，正文稍后显示。收机后可再打开重读 |
-| 填涂 | 空格合盖，低头用 1–4 选择 A–D。只有收到对应短信的行才能填。正式考试自动移到下一空行，滚轮或 W / S 可换行改涂 |
-| 预警 | 看见红色倒计时，立即按住 F 1.8 秒。系统会收手机并低头，进度条填满后松开。提前松开会清空进度 |
-| 交卷 | 至少填六行后，低头按住 Enter 1.1 秒。预警或屏息期间不能交卷，时间耗尽自动收卡 |
-| 最后点名 | 填满九行，考试暂停计时。可以合盖交卷，或开盖按 Enter 回拨 0601 |
+| 视角 | 上下移动鼠标抬头或低头，左右转头。开合手机保持当前视角。鼠标不能锁定时，按住左键拖动 |
+| 读信 | 空格开合手机。开盖时用 W / S、↑ / ↓ 或滚轮翻信。抬头仍可收信。先看见林禾的话，字母出现才算收齐。通常提前合盖或翻页会中断，重读已收的信无需等待 |
+| 续收 | 抬头看清老师摊开的白页或落下的红册，趁她还没看清手机就合盖，4 秒内重开同一封信可续收。红册落下时，等她转开再开盖。每次检查限一次，换信或被抓会丢失进度 |
+| 填涂 | 合盖看卷，用 A–D（大小写均可）、主键区或小键盘 1–4 填涂。鼠标锁定时用准星瞄准单击，未锁定时直接点选高亮选项。只可填已收信的行。翻信不会移动笔尖，合盖后看红线确认行号。填完跳到下一空行，用 W / S、↑ / ↓ 或滚轮换行改涂 |
+| 巡考 | 听到合册或擦窗声，留意肩膀和红册。册脊朝外时还看不准。侧肩摊开白页时她在查别处。肩膀转正、红册落下时她在查你。抬头时袖口有一道冷光，说明手机还开着 |
+| 点名 | 听见敲桌，先收机，正对桌面低头看卷，再按住 F 屏息 1.8 秒。提前按了要松开重按。抬头、转离答题卡、开盖或松开 F 都会中断屏息 |
+| 交卷 | 填够六行，纸角会出现交卷提示。低头按住 Enter 1.1 秒。交卷后才判分，预警或屏息期间不能交卷，时间耗尽自动收卡 |
+| 最后点名 | 填满九行并处理完顺延的点名，考试暂停计时。可以合盖交卷，或开盖按 Enter 回拨 0601 |
 
-巡考、瞪视和异视会给出 4 秒的反应时间，点名则依次为 8、7.35 和 6.7 秒。点名最初 3.2 秒不会出现人偶，按住 F 能打断它的靠近。异视也可以抬头对准那双白眼睛，连续直视 1.5 秒。每次只会有一种预警，超时记名一次。若不想体验跳吓，在首页或暂停菜单选择「无跳吓」，依然需要及时防御，但不会有贴脸、惊吓音效和强闪光。
+沈老师开场可能在讲台短暂翻页、继续查册，或已在右侧走廊。第一趟室内巡查的两处停点可能一起提前一排。走廊和后排的步速会变化。走廊经过时不会抓人，停窗、扶框、转头到看清手机约需 4.5 秒。室内停步到看清约需 2.5 秒。开盖不会重置这段时间。墙柱、窗台和磨砂玻璃挡住视线，熄灯后仍能从清玻璃看进来。
+
+看清手机后她会闪现到桌边，替你合盖并记名，按 F 无法撤销。红册还压在桌角时可以填涂已收到的答案，再开盖仍会被抓。听见划纸声时她还在盯，等她收册、迈步再开盖。记名后她可能折返，轻步靠近时仍可留意衣袖、合册和转肩。第三笔后重考，新卷边上会划掉上一轮的年份，盖上本轮年份。
+
+未收的新信约 0.4 秒显示正文，正常电量每三封逐档增加等待，依次为 1.8、2.1 和 2.4 秒，低电量为 2.4 秒。剧情按第一次收齐的顺序推进。第三封之后首次异视会提前，空座、板书、灯光和同学的反应逐渐变化。第六封收齐后，走廊熄灯。左侧雨窗的身影不会抓人，无论看不看都在四秒后恢复巡考。
+
+点名的反应时间依次为 6.5、5.75 和 5 秒，人偶从发丝、手指到正脸逐次逼近。教学仍有 8 秒。异视有 4 秒反应时间，可以合盖低头屏息，也可以顺着同学偏头的方向找到白眼，连续直视 1.5 秒，期间手机仍能收信。按 H 可勾选「白眼出现时总是显示完整提示」。正在进行的检查优先结束。点名和异视同时到期时，先点名。成功屏息后至少间隔 1.25 秒再开始下一次防御，松开 F 即可作答，巡考照常。「无跳吓」保留相同判定，关闭强闪、突发强音和贴脸特写。
 
 ### 维护记录
 
@@ -41,18 +49,23 @@ Windows 在仓库根目录双击 **Play.cmd**，浏览器会打开本机预览�
 
 ### 监考与教室
 
+沈老师 V1 固定机位实机对照 · [巡考抱册](Docs/shen-stages/game-v1-patrol.jpg) · [熄灯后垂册](Docs/shen-stages/game-v1-cover.jpg)
+
 [转头查册实机短片](Docs/no-absences-v6/hair.webm) · [斜侧近景](Docs/no-absences-v6/turn.jpg) · [半身像](Docs/no-absences-v6/apparition.jpg) · [近景](Docs/no-absences-v6/teacher.jpg) · [侧脸](Docs/no-absences-v6/profile.jpg) · [过道巡考](Docs/no-absences-v6/patrol.jpg) · [查阅红册](Docs/no-absences-v6/reading.jpg) · [讲台反看](Docs/no-absences-v6/moon.jpg) · [被抓时的镜头（含血泪）](Docs/no-absences-v6/caught.jpg) · [惊吓特写（含血泪）](Docs/no-absences-v6/rage.jpg)
 
-以上为浏览器实机截图。设置 `$env:SMOKE_SHOTS='1'` 后运行 `npm run smoke`，截图保存在 `$env:TEMP` 下的 `aplus-*.jpg`。被抓时的镜头通过错过预警触发，其他图为固定动作和机位的效果检查。同时设置 `$env:SMOKE_MOTION='1'` 可录制固定机位的转头和查册动作，保存到 `$env:TEMP/aplus-hair.webm`。历史对照见[第五版](Docs/no-absences-v5)、[第四版](Docs/no-absences-v4)、[第三版](Docs/no-absences-v3)、[第二版](Docs/no-absences-v2)、[第一版](Docs/no-absences)和[原版夜考](Docs/night-exam)。
+以上为浏览器实机截图。设置 `$env:SMOKE_SHOTS='1'` 后运行 `npm run smoke`，截图保存在 `$env:TEMP` 下的 `aplus-*.jpg`。新版冒烟测试还会截取演练看窗、内窗亮灯与熄灯、手机反光和左侧雨窗。抓捕镜头由老师看清手机触发。同时设置 `$env:SMOKE_MOTION='1'` 可录制固定机位的转头和查册动作，保存到 `$env:TEMP/aplus-hair.webm`。历史对照见[第五版](Docs/no-absences-v5)、[第四版](Docs/no-absences-v4)、[第三版](Docs/no-absences-v3)、[第二版](Docs/no-absences-v2)、[第一版](Docs/no-absences)和[原版夜考](Docs/night-exam)。
 
-- 沈老师在浏览器中实时建模。`src/game/portrait.ts` 生成脸部曲面、共用边缘曲线的可动眼睑和睫毛和贴合脸颊的动态血泪。`src/game/complexion.ts` 以本项目用 ImageGen 生成的手绘风贴图 `public/shen-ivory.png` 为底图，分别缓存常态与惊吓两种面容。替换贴图时需同步校准 `faceU`、`faceV` 和眼白区域。第二版贴图 `public/shen-skin.png` 不再加载。`src/game/shen.ts` 生成底层发束、分簇的半透明碎发、暗花长裙、手指和红册。`src/game/characters.ts` 用 17 根骨骼控制迈步、歪头、查册与两侧刘海的分合，左右发尾随动作分别延迟摆动。
+- 沈老师 V1 使用 [Blender 游戏工程](models/shen-game.blend)和 [GLB](public/shen-game.glb)。游戏从 GLB 加载脸、双手、衣领、旗袍和两层发片。第六封短信收齐、走廊熄灯时，她收起微笑、偏头垂册。上方的 v6 截图保留作旧版对照。
+- `src/game/shen.ts` 按骨名连接游戏的 18 根骨骼，设置材质、发束切线和红册，导入失败时回退到旧程序模型。`src/game/characters.ts` 控制迈步、注视、扶窗、查册与发尾摆动。`src/game/portrait.ts` 使用 GLB 的 Smile 形态键，并按面颊深度放置眼睑和血泪。`src/game/complexion.ts` 继续使用 `public/shen-ivory.png`，更换脸图时要校准脸部 UV、眼睑和眼白。单独查看 GLB 时看不到游戏运行时的材质、红册和动作。
 - 默认 WebGL 使用 `src/game/shenMaterials.ts` 扩展 Babylon 标准材质。每个发片顶点的 `hairFlow.xyz` 保存发根到发梢的单位切线，蒙皮后随骨骼旋转。`hairFlow.w` 为每束稳定的高光偏移。发片疏密和透明边缘使用程序绘制的图集。两层高光参考 [Scheuermann 的实时毛发着色方法](https://history.siggraph.org/wp-content/uploads/2022/12/2004-Talks-Scheuermann_Practical-Real-Time-Hair-Rendering-and-Shading.pdf)，发片分组参考 [Epic 的发片与引导线说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-cards-and-meshes-for-grooms-in-unreal-engine)。
 - 面部根据受光调整明暗交界处的色温，灵感来自 [Riot 的角色着色解析](https://www.riotgames.com/en/news/valorant-shaders-and-gameplay-clarity)。刘海投影用头部局部坐标近似，`shenPart` 与前发骨骼使用同一开合量。可选的 WebGPU 渲染路径保留新几何和纹理，回退到标准材质和固定刘海遮蔽。
 - `src/game/examController.ts` 只在被抓后切入特写或死亡扑脸时启用血丝和血泪。巡考、预警、特写结束后的瞪视和「无跳吓」模式都使用正常面容。眼神和受光随课堂状态变化。
 - [旧版监考老师](https://studio.tripo3d.ai/zh/workspace/generate/e2523f9b-0f9a-4c94-9011-1647afe32d1d)和[同学](https://studio.tripo3d.ai/zh/workspace/generate/b96af1bb-b25d-4aac-a409-16852e408667)由 Tripo H2.5 生成。原件为 `models/teacher-source.glb` 和 `models/student-source.glb`。游戏仍加载 `public/student.glb`，全班共用坐姿体型和贴图。`models/teacher.blend` 与 `public/teacher.glb` 保留作旧版备份。两件免费版角色素材仅用于非商业用途，商用前需另行取得授权或替换。
-- `models/classroom.blend` 是独立课桌椅组合。完整教室按 `ClassroomLayout` 实时布置。墙体、桌面、雨窗、浮尘和灯光由 `src/game/interior.ts`、`src/game/roomTextures.ts` 与 `src/game/classroom.ts` 生成。地面窗影、老师的投影和纱帘使用 `src/game/curtains.ts` 中的月光方向参数。
+- `models/classroom.blend` 是独立课桌椅组合。完整教室按 `ClassroomLayout` 实时布置。墙体、桌面、雨窗、浮尘和灯光由 `src/game/interior.ts`、`src/game/roomTextures.ts`、`src/game/corridor.ts` 与 `src/game/classroom.ts` 生成。地面窗影、老师的投影和纱帘使用 `src/game/curtains.ts` 中的月光方向参数。
 
-以下命令重新导出旧版监考老师、同学和课桌椅。修改当前沈老师时，直接编辑上面的 TypeScript 源文件并运行 `npm run build`。重建旧模型时先备份手改的同名 Blender 文件，将 blender 替换为本机 Blender 4.5 可执行文件，首次运行解码工具需要联网。
+从仓库根目录使用 Blender 5.3.1 运行 `blender -b --factory-startup --python-exit-code 1 -P models/shen_game.py`，可从 `models/shen-stages-v4.blend` 重新生成游戏版。脚本会覆盖 `models/shen-game.blend` 和 `public/shen-game.glb`，如有手工调整请先备份。
+
+以下命令重新导出旧版监考老师、同学和课桌椅。重建旧模型时先备份手改的同名 Blender 文件，将 blender 替换为本机 Blender 4.5 可执行文件，首次运行解码工具需要联网。
 
 ```powershell
 foreach ($role in 'teacher','student') {

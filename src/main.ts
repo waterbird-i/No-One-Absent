@@ -8,6 +8,7 @@ import { ExamHud } from './game/examHud';
 import { HintOverlay } from './game/hintOverlay';
 import { Graphics } from './game/graphics';
 import { prepareMenu, showMenu } from './game/menu';
+import { answerKey, RowWheel } from './game/paperLayout';
 import './style.css';
 import './menu.css';
 import './hud.css';
@@ -59,6 +60,8 @@ async function boot(): Promise<void> {
   const wantsDebug = import.meta.env.DEV || location.search.includes('debug');
   if (wantsDebug) (window as unknown as { __engine: unknown }).__engine = engine;
   const scene = new Scene(engine);
+  // 取消 pointerdown 会让浏览器跳过左键拖动和点击所需的鼠标事件。
+  scene.preventDefaultOnPointerDown = false;
   const graphics = new Graphics(engine, scene, table);
   document.getElementById('quality-label')!.textContent = table.get('ui.graphics.label');
   const room = new Classroom(scene, table);
@@ -88,6 +91,12 @@ async function boot(): Promise<void> {
   let trained = localStorage.getItem('night.trained') === 'sms';
   scene.activeCamera = game.view.camera;
   const configure = () => {
+    // 关闭阴影后，旧着色器仍会采样已解绑的深度贴图。等无阴影的版本就绪再绘制。
+    if (webgl) {
+      for (const mesh of scene.meshes) {
+        if (mesh.receiveShadows && mesh.material) mesh.material.allowShaderHotSwapping = graphics.quality !== 'fast';
+      }
+    }
     game.view.configure(graphics.quality);
     room.configure(graphics.quality);
   };
@@ -107,6 +116,7 @@ async function boot(): Promise<void> {
     phone.position.set(0,0,.241);
     phone.setEnabled(true);
     for (let pass=0; pass<3; pass++) {
+      if (pass === 2) camera.rotation.x = Math.PI / 3;
       if (pass===1) await Promise.race([scene.whenReadyAsync(),new Promise(r=>setTimeout(r,360))]);
       engine.beginFrame();
       try { scene.render(); } finally { engine.endFrame(); }
@@ -126,14 +136,18 @@ async function boot(): Promise<void> {
 
   // 「怎么玩」自己占一屏：平时不出现，只有玩家点开始按钮旁边那颗、或按 H 才弹。
   const help = new HintOverlay(document.body, table, 'ui.menu.back', () => refreshGate());
+  hud.fullAnomalyHints = help.fullAnomalyHints.checked = localStorage.getItem('night.anomalyHints') === 'full';
+  help.fullAnomalyHints.onchange = () => {
+    hud.fullAnomalyHints = help.fullAnomalyHints.checked;
+    localStorage.setItem('night.anomalyHints', hud.fullAnomalyHints ? 'full' : 'auto');
+  };
   const reticle = document.createElement('div');
   reticle.id = 'reticle';
   document.body.appendChild(reticle);
-  const cursor = document.createElement('div');
-  cursor.id = 'phone-cursor';
-  document.body.appendChild(cursor);
   let started = false;
   let dragMode = false;
+  let dragDistance = Infinity;
+  const wheel = new RowWheel();
 
   // 只有没锁鼠标时（开始 / 暂停 / 一轮结束）才露按钮；教学那一屏开着时按钮让位。
   function refreshGate(): void {
@@ -186,14 +200,17 @@ async function boot(): Promise<void> {
   gate.addEventListener('click', () => { void play(false); });
   alternate.addEventListener('click', () => { void play(true); });
   function setPlaying(live: boolean, drag = false): void {
+    wheel.reset();
+    dragDistance = Infinity;
     dragMode = live && drag;
+    game.pointer = dragMode ? null : undefined;
     game.paused = !live;
     game.audio.setPaused(!live);
     game.setSubmitHeld(false);
     game.setDefense(false);
     if (!live) hud.update(game,0);
     canvas.classList.toggle('drag', dragMode);
-    if (dragMode) game.notify(table.get('ui.menu.drag'));
+    if (live) game.notify(dragMode ? table.get('ui.menu.drag') : '');
     refreshGate();
   }
   gateHelp.addEventListener('click', () => setHelp(true));
@@ -208,30 +225,44 @@ async function boot(): Promise<void> {
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('mousedown', (e) => {
-    // 掏着手机时，左键点击光标下的手机键。
-    if (dragMode && game.phoneOut) {
-      game.cursor.x = e.offsetX;
-      game.cursor.y = e.offsetY;
+    if (e.button !== 0) return;
+    dragDistance = 0;
+    if (!dragMode) game.click();
+  });
+  canvas.addEventListener('mouseup', (e) => {
+    if (dragMode && e.button === 0) {
+      game.pointer = { x: e.offsetX, y: e.offsetY };
+      if (dragDistance < 4) game.click();
     }
-    if (e.button === 0 && (!dragMode || game.phoneOut)) game.click();
+    dragDistance = Infinity;
+  });
+  canvas.addEventListener('mouseleave', () => {
+    if (dragMode) game.pointer = null;
   });
   document.addEventListener('mousemove', (e) => {
     if (game.paused) return;
-    if (dragMode && game.phoneOut) {
-      game.cursor.x = e.clientX;
-      game.cursor.y = e.clientY;
-    } else if (!dragMode || e.buttons === 1) game.look(e.movementX, e.movementY);
+    if (dragMode) {
+      game.pointer = e.target === canvas && !e.buttons ? { x: e.offsetX, y: e.offsetY } : null;
+      if (e.buttons !== 1) return;
+    }
+    if (dragMode) dragDistance += Math.hypot(e.movementX, e.movementY);
+    // 拖动受窗口边界限制，缩短转头行程。点击判定仍使用原始像素距离。
+    const sensitivity = dragMode ? 2 : 1;
+    game.look(e.movementX * sensitivity, e.movementY * sensitivity);
   });
   canvas.addEventListener('wheel', (e) => {
-    if (!game.paused) game.flip(e.deltaY > 0 ? 1 : -1);
+    if (game.paused || game.session.breathingHeld || game.session.inputLocked) return;
+    const delta = wheel.turn(e,game.phoneOut);
+    if (delta) game.flip(delta);
   }, { passive: true });
   window.addEventListener('keydown', (e) => {
-    if (prologue.open) return;
+    if (prologue.open || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === 'Backquote') { debug?.toggle(); return; }
     // 教学那一屏：H 开关（游玩中开它 = 暂停），ESC 关掉。它在游玩流程之外，所以先于 game.paused 判。
     if (e.code === 'KeyH') { e.preventDefault(); setHelp(!help.visible); return; }
     if (e.code === 'Escape' && help.visible) { setHelp(false); return; }
     if (game.paused) return;
+    wheel.reset();
     if (e.code === 'KeyG' && game.practice && !e.repeat) {
       game.finishPractice();
       rememberPractice();
@@ -239,12 +270,12 @@ async function boot(): Promise<void> {
     }
     if (e.code === 'Escape' && dragMode) { setPlaying(false); return; }
     if (e.code === 'KeyF') { e.preventDefault(); if (!e.repeat) game.setDefense(true); return; }
-    if (game.session.breathingHeld) return;
     if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) game.togglePhone();
       return;
     }
+    if (game.session.breathingHeld) return;
     if (game.phoneOut) {
       const key = phoneKeyFor(e);
       if (key) {
@@ -256,8 +287,8 @@ async function boot(): Promise<void> {
     if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) game.setSubmitHeld(true); return; }
     if (e.code === 'ArrowDown' || e.code === 'KeyS') game.flip(1);
     if (e.code === 'ArrowUp' || e.code === 'KeyW') game.flip(-1);
-    const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
-    if (digit && !e.repeat) game.select(parseInt(digit[1]!, 10) - 1);
+    const choice = answerKey(e);
+    if (choice !== null) game.select(choice);
   });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'KeyF') game.setDefense(false);
@@ -266,7 +297,6 @@ async function boot(): Promise<void> {
 
   let menuDrawn = false;
   let wasPaper = false;
-  let hadPhone = false;
   engine.runRenderLoop(() => {
     if (game.paused && menuDrawn) return;
     menuDrawn = game.paused;
@@ -281,19 +311,11 @@ async function boot(): Promise<void> {
       else setPlaying(false);
     }
     scene.render();
-    // 准星只在看着卷子时露出来 —— 那是唯一需要瞄准的地方。
+    // 只有锁定模式才使用中央准星。
     const live = !game.paused && !game.runComplete && !game.dying;
-    const onPaper = live && game.session.gaze.state === GazeState.Paper;
+    const onPaper = live && !dragMode && game.session.gaze.state !== GazeState.LookingAround && !game.inCatch;
     if (onPaper !== wasPaper) reticle.style.opacity = onPaper ? '1' : '0';
     wasPaper = onPaper;
-    const phone = live && game.phoneOut;
-    if (hadPhone !== phone) cursor.style.display = phone ? 'block' : 'none';
-    hadPhone = phone;
-    if (phone) {
-      cursor.style.left = game.cursor.x + 'px';
-      cursor.style.top = game.cursor.y + 'px';
-      cursor.classList.toggle('hot', game.hoverKey !== null);
-    }
     debug?.render(game, engine.getFps());
   });
 }

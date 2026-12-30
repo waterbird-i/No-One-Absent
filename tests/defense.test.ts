@@ -5,10 +5,11 @@ import {
 } from '../src/core';
 import { testData, testTable } from './support';
 
-function night() {
+function night(letters = false, seed = 4242) {
   const config = new SessionConfig();
   config.rollCalls = true;
-  const session = new ExamSession(testData(), testTable(), new RunState(4242), InvigilatorProfile.patrol(), config);
+  config.useLetters = letters;
+  const session = new ExamSession(testData(), testTable(), new RunState(seed), InvigilatorProfile.patrol(), config);
   session.begin();
   const events = new SessionEvents();
   const step = (dt: number) => {
@@ -54,6 +55,65 @@ function warn(kind: ThreatKind) {
 }
 
 describe('night exam defenses', () => {
+  it('leaves a writing interval after a successful call and queues a full anomaly ahead of the next stop', () => {
+    const { session: s, step, hold } = night(true, 713);
+    const p = s.patrol!;
+    s.setGaze(GazeState.Phone);
+    s.letters.tick(1.9);
+    s.setGaze(GazeState.Paper);
+    s.rollCall.elapse(24);
+    s.director.tick(60, s.gaze, true);
+    p.cueRainWindow();
+    expect(step(.1).call).toBe('knock');
+    expect(s.warning?.remaining).toBe(6.5);
+    expect(s.gaze.activeGaze).toBe(GazeKind.None);
+    hold();
+    expect(step(1.8).defended).toBe('call');
+    s.breathingHeld = false;
+    const start = p.z, time = s.clock.gameSeconds;
+    expect(s.select(0, 2)).toBe(true);
+    for (let i = 0; i < 12; i++) step(.1);
+    expect(s.clock.gameSeconds).toBeGreaterThan(time);
+    expect(p.z).toBeGreaterThan(start);
+    expect(p.inspecting || p.atRainWindow).toBe(false);
+    expect(s.warning).toBeNull();
+    step(.051);
+    expect(s.warning?.kind).toBe('anomaly');
+    expect(s.warning?.remaining).toBe(4);
+    s.setGaze(GazeState.Phone, 1);
+    step(1.81);
+    expect(s.letters.hasRead(1)).toBe(true);
+    expect(s.gaze.timesRecorded).toBe(0);
+    hold();
+    expect(step(1.8).defended).toBe('anomaly');
+    expect(p.atRainWindow).toBe(false);
+    s.breathingHeld = false;
+    step(1.26);
+    expect(p.atRainWindow).toBe(true);
+  });
+
+  it('continues normal checks during the writing interval when no defense is due', () => {
+    const { session: s, step, hold } = night(true, 713);
+    s.rollCall.elapse(24);
+    step(.1);
+    hold();
+    step(1.8);
+    s.breathingHeld = false;
+    s.setGaze(GazeState.Phone);
+    for (let i = 0; i < 10; i++) step(.1);
+    expect(s.patrol?.checkingWindow).toBe(true);
+    expect(s.patrol!.stateTime).toBeGreaterThan(.5);
+    s.rollCall.elapse(55);
+    s.director.tick(65, s.gaze, true);
+    for (let i = 0; i < 45 && !s.inputLocked; i++) step(.1);
+    expect(s.inputLocked).toBe(true);
+    expect(s.warning).toBeNull();
+    expect(s.gaze.timesRecorded).toBe(1);
+    for (let i = 0; i < 65 && !s.warning; i++) step(.1);
+    expect(s.warning?.kind).toBe('call');
+    expect(s.warning?.remaining).toBeCloseTo(5.75);
+  });
+
   const kinds = ['teacher', 'call', 'anomaly', 'listening', 'glare'] as const;
   it.each(kinds)('gives a full warning and allows a 1.8 second defense against %s', (kind) => {
     const { session, step, hold } = warn(kind);

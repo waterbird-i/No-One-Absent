@@ -3,10 +3,10 @@ import {
   VertexBuffer, VertexData, type Camera, type Scene,
 } from '../babylon';
 import {
-  PhoneKey, type ExamSession, type StringTable,
+  GazeState, PhoneKey, type ExamSession, type StringTable,
 } from '../core';
 import { bone, flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
-import { casing, hands, movableThumb, roundedShell } from './phoneModel';
+import { casing, hands, litCuff, movableThumb, roundedShell } from './phoneModel';
 
 const SANS = '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 /** 逻辑分辨率：一行正好放下 9 个字（短信表 max_chars 的硬约束）。 */
@@ -77,9 +77,10 @@ function makeKeypad(scene: Scene, keys: KeyMesh[]) {
 /**
  * 桌肚下面的翻盖机：摸出来的时候盖子翻开，收起来的时候合上。
  * 屏幕是 320×400 的点阵：先用系统字体画，再逐像素二值化成两种颜色 —— 所以看起来像真的 LCD。
- * 键是真的键：鼠标（屏幕上的虚拟光标）点、数字键按都行，按下去会凹、右手拇指会过去。
+ * 按键可以用视线中心瞄准。按下去会凹、右手拇指会过去。
  */
 export class PhoneView {
+  connected = false;
   readonly root: TransformNode;
   private readonly lower: TransformNode;
   private readonly upper: TransformNode;
@@ -90,6 +91,9 @@ export class PhoneView {
   private readonly hover: Mesh;
   private readonly lcd: DynamicTexture;
   private readonly lcdMat: StandardMaterial;
+  private readonly reflection: Mesh;
+  private readonly cuff: Mesh;
+  private glint = 0;
   private readonly light: PointLight;
   private readonly thumbRest = new Vector3(0.019, -0.074, -0.02);
   private readonly thumbAim = new Vector3();
@@ -103,10 +107,12 @@ export class PhoneView {
   private aimKey: KeyMesh | null = null;
   private aimTime = 0;
 
-  constructor(scene: Scene, camera: Camera, private readonly table: StringTable) {
+  constructor(scene: Scene, private readonly camera: Camera, private readonly table: StringTable) {
     const vc = vertexColorMaterial(scene, 'phone.vc');
-    this.root = bone(scene, 'phone', null, [0, -0.2, 0.15]);
-    this.root.parent = camera;
+    // 手留在桌沿下，抬头或侧看时，手机和背光都不会跟着镜头移动。
+    const eye = camera.position;
+    const lap = bone(scene, 'phone.lap', null, [eye.x, eye.y, eye.z], [Math.PI / 3, Math.PI, 0]);
+    this.root = bone(scene, 'phone', lap, [0, -0.2, 0.15]);
     this.lower = bone(scene, 'phone.lower', this.root, [0, 0, 0], [-0.75, 0, 0]);
     this.upper = bone(scene, 'phone.upper', this.root, [0, 0, 0], [0.14, 0, 0]);
 
@@ -153,6 +159,41 @@ export class PhoneView {
     screen.material = this.lcdMat;
     screen.isPickable = false;
 
+    // 屏幕玻璃边缘映出灯管和一截肩线。纹理只画一次，随人物位置平移。
+    const film = new DynamicTexture('phone.reflection', { width: 72, height: 224 }, scene, true);
+    const g = film.getContext() as CanvasRenderingContext2D;
+    const band = g.createLinearGradient(0, 12, 68, 27);
+    band.addColorStop(0, '#d5faf000');
+    band.addColorStop(.52, '#d5faf08c');
+    band.addColorStop(.64, '#effffad8');
+    band.addColorStop(1, '#d5faf000');
+    g.fillStyle = band;
+    g.fillRect(0, 0, 72, 224);
+    g.fillStyle = '#14232bc2';
+    g.shadowBlur = 5;
+    g.shadowColor = '#24413f80';
+    g.beginPath();
+    g.moveTo(9, 181);
+    g.bezierCurveTo(13, 148, 4, 127, 25, 115);
+    g.bezierCurveTo(26, 99, 15, 53, 36, 54);
+    g.bezierCurveTo(54, 54, 51, 91, 54, 105);
+    g.bezierCurveTo(70, 122, 68, 158, 67, 202);
+    g.lineTo(42, 180);
+    g.closePath();
+    g.fill();
+    film.hasAlpha = true;
+    film.update();
+    const sheen = new StandardMaterial('phone.sheen', scene);
+    sheen.disableLighting = true;
+    sheen.emissiveTexture = film;
+    sheen.opacityTexture = film;
+    sheen.alpha = 0;
+    this.reflection = MeshBuilder.CreatePlane('phone.reflection', { width: .0105, height: .045 }, scene);
+    this.reflection.material = sheen;
+    this.reflection.parent = screen;
+    this.reflection.isPickable = false;
+    this.reflection.position.set(.014, 0, -.00015);
+
     // 键：键帽（可点）+ 印字（图集里的一格）。
     const atlas = new DynamicTexture('phone.keys', { width: 256, height: 256 }, scene, true);
     drawKeyAtlas(atlas);
@@ -178,13 +219,18 @@ export class PhoneView {
 
     this.light = new PointLight('phone.light', new Vector3(0, 0.03, -0.08), scene);
     // Keep the light in the same render pass while the phone opens and closes.
-    this.light.parent = camera;
+    this.light.parent = lap;
     this.light.includedOnlyMeshes = this.root.getChildMeshes().concat(scene.meshes.filter(m => m.name.startsWith('paper')));
     this.light.diffuse = new Color3(.32, .74, .66);
     this.light.specular = Color3.Black();
     this.light.range = 0.7;
     this.light.intensity = 0;
     this.root.setEnabled(false);
+
+    // 只在抬头时露出受屏光照亮的袖口边，手机本身仍留在膝上。
+    this.cuff = litCuff(scene);
+    this.cuff.parent = camera;
+    this.cuff.isVisible = false;
   }
 
   private attach(kit: Kit, node: TransformNode, mat: StandardMaterial): Mesh {
@@ -225,15 +271,20 @@ export class PhoneView {
   /** 来短信：屏幕闪一下；静音时整只手机震。 */
   notify(silent: boolean): void {
     this.flash = 1;
-    if (silent) this.buzz = 0.8;
+    if (silent) this.buzz = .18;
   }
 
   get buzzing(): number {
     return this.buzz;
   }
 
-  update(dt: number, session: ExamSession, out: boolean, hoverKey: PhoneKey | null): void {
+  update(dt: number, session: ExamSession, out: boolean, hoverKey: PhoneKey | null, eerie = false): void {
     this.time += dt;
+    this.cuff.isVisible = out && session.gaze.state === GazeState.LookingAround;
+    if (this.cuff.isVisible) {
+      const edge = .16 * Math.tan(this.camera.fov / 2);
+      this.cuff.position.set(.054, -edge - .008, .16);
+    }
     if (!out && this.shown === 0 && this.flash <= 0 && this.buzz <= 0) return;
     this.shown += ((out ? 1 : 0) - this.shown) * (1 - Math.exp(-dt * (out ? 11 : 14)));
     if (!out && this.shown < 0.02) this.shown = 0;
@@ -282,15 +333,29 @@ export class PhoneView {
     this.thumb.aim(this.thumbAim);
 
     const p = session.letters;
-    this.light.intensity = .3 * e + this.flash * .09;
+    const teacher = session.patrol;
+    const hall = teacher?.windowShade ?? 0;
+    const nearby = teacher && !teacher.atRainWindow ? Math.max(0, 1 - teacher.distanceToPlayer / 2.4) : 0;
+    const reflection = out ? Math.max(hall * (p.count >= 6 ? .42 : 1), nearby) : 0;
+    this.glint += (reflection - this.glint) * (1 - Math.exp(-dt * 10));
+    const right = !teacher || teacher.x < session.layout.playerEye.x;
+    // Only the initial wait can go dark. Never cover the preview or a received answer.
+    const blackout = eerie && out && !p.answer && !p.resuming && (p.count === 3 || p.count === 6) &&
+      p.progress > .045 && p.progress < .16;
+    this.reflection.scaling.x = blackout ? 2.5 : 1;
+    this.reflection.position.x = blackout ? 0 : (right ? 1 : -1) * (.012 + .0025 * Math.sin(teacher?.z ?? 0));
+    this.reflection.material!.alpha = blackout ? .94 : .265 * this.glint * e;
+    this.reflection.isVisible = blackout || (out && this.glint > .01);
+    this.light.intensity = out ? .3 * e + this.flash * .09 : 0;
     this.redrawIn -= dt;
-    const page = [out, p.row, p.answer, p.storyNumber, session.finalChoice, session.calledBack].join('/');
+    const page = [out, p.row, p.answer, p.storyNumber, session.canKeepLetter, p.resuming,
+      session.finalChoice, session.calledBack, this.connected].join('/');
     if (page !== this.lastPage || this.redrawIn <= 0) {
       this.lastPage = page;
       this.redrawIn = p.answer ? .5 : .12;
       this.draw(session, out);
     }
-    this.lcd.level = out ? 1 : 0;
+    this.lcd.level = blackout ? .12 : out ? 1 : 0;
   }
 
   private draw(s: ExamSession, out: boolean): void {
@@ -328,23 +393,21 @@ export class PhoneView {
       g.font = 'bold 23px monospace';
       g.fillText('0601', 80, 76);
       g.font = 'bold 16px ' + SANS;
-      g.fillText(t('connect'), 80, 116);
-    } else if (p.answer) {
+      g.fillText(t(this.connected ? 'connected' : 'connect'), 80, 116);
+    } else {
       g.font = 'bold 34px monospace';
-      g.fillText(row + ' · ' + p.answer, 80, 56);
+      g.fillText(row + ' · ' + (p.answer || ' '), 80, 56);
       g.font = 'bold 16px ' + SANS;
       g.textAlign = 'left';
-      const text = p.storyNumber ? t('sms' + p.storyNumber) : '…';
+      const text = p.storyNumber ? t('sms' + p.storyNumber) : t('wait');
       wrapText(g, text, 8, 103, 144, 22);
-    } else {
-      g.font = 'bold 21px ' + SANS;
-      g.fillText(row + '  ' + t('wait'), 80, 79);
-      g.fillRect(15, 119, 130 * p.progress, 5);
+      if (!p.answer) g.fillRect(8, 155, 144 * p.progress, 4);
     }
     g.fillRect(4, 172, 152, 1.5);
     g.font = 'bold 14px ' + SANS;
     g.textAlign = 'center';
-    const action = s.finalChoice ? 'OK  ' + t('callback') : t('received') + '  ' + p.count + ' / ' + s.questions.length;
+    const action = s.finalChoice ? 'OK  ' + t('callback') : p.resuming ? t('resume') :
+      s.canKeepLetter ? t('keep') : t('received') + '  ' + p.count + ' / ' + s.questions.length;
     if (!s.calledBack) g.fillText(action, 80, 179);
     pixelate(g);
     this.lcd.update();
@@ -361,6 +424,13 @@ function clockText(minutes: number): string {
 function wrapText(g: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number): number {
   let line = '';
   for (const ch of text) {
+    if (ch === '\r') continue;
+    if (ch === '\n') {
+      g.fillText(line, x, y);
+      line = '';
+      y += lineHeight;
+      continue;
+    }
     if (g.measureText(line + ch).width > maxWidth && line.length > 0) {
       g.fillText(line, x, y);
       line = ch;

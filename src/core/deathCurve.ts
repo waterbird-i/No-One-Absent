@@ -40,6 +40,24 @@ export class DeathWindow {
  * 以玩家可感知的阶段表为准）；最终由「连死 16 次」真人测试标定。
  */
 export class DeathCurve {
+  /** 单考场第五次留校。长流程仍使用原来的十五次曲线。 */
+  static night(): DeathCurve {
+    const curve = new DeathCurve();
+    curve.saturationDeaths = 5;
+    curve.faceCutoffT = .9;
+    curve.stingerFade = new DeathWindow(1, 4);
+    curve.muffle = new DeathWindow(1, 4);
+    curve.flashFade = new DeathWindow(1, 3);
+    curve.rushFade = new DeathWindow(1, 2);
+    curve.leadInGrowth = new DeathWindow(1, 4);
+    curve.maxLeadInSilenceSeconds = 1.5;
+    curve.audioDelayGrowth = new DeathWindow(2, 4);
+    curve.maxAudioDelaySeconds = .55;
+    curve.dwellGrowth = new DeathWindow(1, 5);
+    curve.maxPostDeathDwellSeconds = 3;
+    return curve;
+  }
+
   saturationDeaths = 15;
   faceCutoffT = 0.66;
   maxLeadInSilenceSeconds = 4;

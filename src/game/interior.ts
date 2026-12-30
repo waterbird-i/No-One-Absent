@@ -112,7 +112,52 @@ function plaster(scene:Scene) {
   return m;
 }
 
-export function wear(scene:Scene) {
+/** 雨窗的一块水汽。掌纹和下滑的水迹只画一次，淡出只改材质。 */
+function wetHand(scene: Scene, layout: ClassroomLayout) {
+  const tex = new DynamicTexture('rain.print', 256, scene, true);
+  const g = tex.getContext() as CanvasRenderingContext2D;
+  const rng = new DeterministicRng(601);
+  g.lineCap = 'round';
+  g.filter = 'blur(2px)';
+  for (const [x, y, dx, dy, width] of [
+    [96,128,-30,-63,14], [116,117,-14,-83,16], [138,116,5,-94,17],
+    [159,124,21,-75,15], [167,157,48,-39,20], [114,149,38,8,60], [126,173,21,0,36],
+  ]) {
+    g.lineWidth = width;
+    g.strokeStyle = '#ffffffba';
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x+dx*.6, y+dy*.4, x+dx, y+dy);
+    g.stroke();
+    g.fillStyle = '#ffffff73';
+    g.fillRect(x+dx, y+dy, 2, 36+rng.next(60));
+  }
+  g.filter = 'none';
+  g.globalCompositeOperation = 'destination-out';
+  for (let i=0; i<650; i++) {
+    g.fillStyle = i%3 ? '#0007' : '#000c';
+    g.fillRect(55+rng.next(166), 16+rng.next(182), rng.next(5)+1, rng.next(3)+1);
+  }
+  tex.hasAlpha = true;
+  tex.update();
+  const mat = new StandardMaterial('rain.print', scene);
+  mat.disableLighting = true;
+  mat.opacityTexture = tex;
+  mat.emissiveColor = hex('#bde8db');
+  const print = MeshBuilder.CreatePlane('rain.print', { width:.263, height:.32 }, scene);
+  print.rotation.y = Math.PI/2;
+  print.rotation.z = -.12;
+  print.position.set(layout.width/2+.026, 1.49, layout.outerWindow.z);
+  print.isPickable = print.isVisible = false;
+  print.material = mat;
+  print.freezeWorldMatrix();
+  return (level:number) => {
+    print.isVisible = level > 0;
+    mat.alpha = level*.86;
+  };
+}
+
+export function wear(scene:Scene, layout:ClassroomLayout) {
   const mat=plaster(scene);
   const wall=(x:number,y:number,z:number,w:number,h:number,angle:number,from=2,to=510)=>{
     const p=MeshBuilder.CreatePlane('wall.wear',{width:w,height:h},scene);
@@ -138,9 +183,15 @@ export function wear(scene:Scene) {
     return p;
   };
   const panels=[wall(0,2.06,-4.496,8,2.28,Math.PI),wall(0,2.06,4.496,8,2.28,0),
-    wall(-3.996,2.06,0,9,2.28,-Math.PI/2),wall(3.996,2.85,0,9,.7,Math.PI/2,2,157),
+    wall(3.996,2.85,0,9,.7,Math.PI/2,2,157),
     wall(0,.45,-4.476,8,.9,Math.PI,514,766),wall(0,.45,4.476,8,.9,0,514,766),
-    wall(-3.976,.45,0,9,.9,-Math.PI/2,514,766),wall(3.976,.45,0,9,.9,Math.PI/2,514,766)];
+    wall(3.976,.45,0,9,.9,Math.PI/2,514,766)];
+  for (const { z, width, bottom, top } of layout.hallPanels) {
+    const x = layout.hallWallX;
+    if (bottom === 0) panels.push(wall(x + .024, .45, z, width, .9, -Math.PI / 2, 514, 766));
+    const base = Math.max(.92, bottom);
+    if (top > base) panels.push(wall(x + .004, (top + base) / 2, z, width, top - base, -Math.PI / 2, base > 1 ? 2 : 3, base > 1 ? 174 : 510));
+  }
   for(const z of [-4,-1.3,1.3,4]) panels.push(wall(3.996,1.7,z,.8,1.6,Math.PI/2,158,510));
   const ceiling=wall(0,3.195,0,8,9,0,43,463);
   ceiling.unfreezeWorldMatrix();
@@ -153,6 +204,7 @@ export function wear(scene:Scene) {
 
 
   const breeze = hangCurtains(scene);
+  const print = wetHand(scene, layout);
   const glow = new DynamicTexture('exit.halo',{width:256,height:256},scene,true);
   const h=glow.getContext() as CanvasRenderingContext2D;
   const fall=h.createRadialGradient(128,128,0,128,128,128);
@@ -167,52 +219,6 @@ export function wear(scene:Scene) {
   warning.rotation.y=-Math.PI/2;
   warning.position.set(-3.87,1.55,-3.75);
   warning.material=spill;warning.isPickable=false;
-  const glass=MeshBuilder.CreatePlane('corridorGlass',{width:.31,height:.43},scene);
-  glass.rotation.y=-Math.PI/2;
-  glass.position.set(-3.891,1.55,-3.75);
-  const lamp=new StandardMaterial('backlit',scene);
-  lamp.disableLighting=true;
-  lamp.backFaceCulling=false;
-  // Scrolling the source strip moves one silhouette through frosted glass.
-  // The light dims when the class turns, leaving just a face against the bars.
-  const strip = new DynamicTexture('transom', {width: 768, height: 384}, scene, true);
-  const glassArt = strip.getContext() as CanvasRenderingContext2D;
-  const shade = glassArt.createLinearGradient(0,0,0,384);
-  shade.addColorStop(0,'#245051');
-  shade.addColorStop(.36,'#d4f5e5');
-  shade.addColorStop(1,'#3e6c65');
-  glassArt.fillStyle=shade;
-  glassArt.fillRect(0,0,768,384);
-  glassArt.fillStyle='#120d17';
-  glassArt.shadowBlur=12;
-  glassArt.shadowColor='#110916';
-  glassArt.beginPath();
-  glassArt.ellipse(372,173,71,104,-.25,0,Math.PI*2);
-  glassArt.ellipse(398,372,167,102,-.09,0,Math.PI*2);
-  glassArt.fill();
-  glassArt.fillRect(355,234,65,100);
-  glassArt.shadowBlur=0;
-  for (let i=0; i<24; i++) {
-    const x=318+i*5;
-    glassArt.fillRect(x,161,5,104+Math.cos(i*4)*16);
-  }
-  glassArt.fillStyle='#ffffff';
-  for(const side of [-1,1]){
-    glassArt.beginPath();
-    glassArt.ellipse(366+side*29,164-side*8,4,3,-.27,0,Math.PI*2);
-    glassArt.fill();
-  }
-  const frost=new DeterministicRng(170);
-  for(let i=0;i<900;i++){
-    glassArt.fillStyle=i%2?'#16040420':'#fff0c709';
-    glassArt.fillRect(frost.next(768),frost.next(384),frost.next(4)+1,frost.next(72));
-  }
-  strip.uScale=1/3;
-  strip.update();
-  lamp.diffuseTexture=strip;
-
-  glass.material=lamp;
-  glass.isPickable=false;
   const mist=new DynamicTexture('dust',{width:64,height:64},scene,false);
   const dust=mist.getContext() as CanvasRenderingContext2D;
   const halo=dust.createRadialGradient(32,32,1,32,32,32);
@@ -268,12 +274,13 @@ export function wear(scene:Scene) {
   lectern.diffuse=hex('#ace7e1');
   lectern.specular=hex('#596966');
   lectern.range=3.7;
-  for (const mesh of [glass,warning,drizzle]) mesh.freezeWorldMatrix();
+  for (const mesh of [warning,drizzle]) mesh.freezeWorldMatrix();
   let t=0;
   let hallPower=1;
-  return (dt:number,level:number,dread:number,fast:boolean,hallDark=false)=>{
+  return (dt:number,level:number,dread:number,fast:boolean,hallDark=false,closing=0,handprint=0)=>{
     t+=dt;
-    breeze(t,level,fast);
+    breeze(t,level,fast,closing);
+    print(handprint);
     rain.vOffset=(t*.69)%1;
     rain.uOffset=(t*.083)%1;
     lectern.intensity=.54+level*(.46+.027*Math.sin(t*2.1)-.33*dread);
@@ -281,11 +288,8 @@ export function wear(scene:Scene) {
     cloud.isVisible=!fast;
     drizzle.isVisible=!fast;
     m.alpha=.42*level;
-    const creep = Math.max(0,Math.cos(.39*t+2.02));
-    strip.uOffset=(.323*Math.max(dread,creep*creep*creep*creep));
     hallPower += ((hallDark ? 0 : 1)-hallPower)*(1-Math.exp(-8*dt));
     const transom=hallPower*(.12+level*(.48+.045*Math.sin(t*1.01)+.03*Math.sin(t*4)-.25*dread));
-    lamp.emissiveColor.set(.8*transom,transom,.98*transom);
     spill.alpha=transom*.46;
   };
 }

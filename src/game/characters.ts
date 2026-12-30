@@ -1,12 +1,12 @@
 import {
   Bone, Color3, DynamicTexture, ImportMeshAsync, Matrix, Mesh, MeshBuilder, PointLight, Skeleton,
-  StandardMaterial, TransformNode, Vector3, VertexBuffer, type InstancedMesh, type PBRMaterial, type Scene,
+  StandardMaterial, TransformNode, Vector3, VertexBuffer, type AbstractMesh, type Camera, type InstancedMesh, type PBRMaterial, type Scene,
 } from '../babylon';
 import { wrapAngle } from '../core';
 import { flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
-import { dressShen, makeRegister } from './shen';
+import { dressShen, legacyClasps, loadShen, makeRegister, registerHand } from './shen';
 import { MOON_DROP, MOON_SKEW } from './curtains';
-import { sculptHead } from './portrait';
+import { createGlints, sculptHead } from './portrait';
 
 async function loadStudent(scene:Scene) {
   const result=await ImportMeshAsync(import.meta.env.BASE_URL+'student.glb',scene);
@@ -61,9 +61,19 @@ export interface TeacherPose {
   scare: boolean;
   rage: number;
   lean: number;
+  brace: number;
+  carry: number;
+  inspect: number;
+  lower: number;
+  pages: number;
+  bookYaw: number;
+  press: number;
+  outside: boolean;
+  cover: boolean;
 }
 export function idleTeacherPose(): TeacherPose {
-  return { x: 0, z: -4, y: .18, bodyYaw: 0, lookYaw: 0, lookPitch: .15, speed: 0, reading: false, scare: false, rage: 0, lean: 0 };
+  return { x: 0, z: -4, y: .18, bodyYaw: 0, lookYaw: 0, lookPitch: .15, speed: 0, reading: false, scare: false,
+    rage: 0, lean: 0, brace: 0, carry: 0, inspect: 0, lower: 0, pages: 0, bookYaw: 0, press: 0, outside: false, cover: false };
 }
 
 // Bind positions in metres, +Z toward the aisle. Garment and head share this rig.
@@ -80,6 +90,7 @@ const bind: [string,number,number,number,number][] = [
   ['temple', 2, -.013, 1.54, -.028],
   ['endsL', 12, .109, 1.414, .12],
   ['endsR', 12, -.116, 1.414, -.08],
+  ['windowHand', 1, 0, .917, .18],
 ];
 
 function courtShoe(scene:Scene,parent:TransformNode,side:number) {
@@ -133,6 +144,21 @@ function castSilhouette(scene:Scene) {
   return shadow;
 }
 
+// 纸页绕红册上沿翻出，纸色与细横线在熄灯后仍能从第四排辨认。
+function registerPages(scene:Scene, grip:TransformNode) {
+  const k = new Kit(scene,'register.paper');
+  k.box(hex('#e4dabe'),[.125,.262,.008],[.0625,0,0]);
+  for (const x of [.027,.065,.102]) k.box(hex('#a89981'),[.002,.246,.009],[x,0,0]);
+  k.box(hex('#923e34'),[.125,.006,.009],[.0625,.103,0]);
+  const mat=vertexColorMaterial(scene,'register.paper');
+  mat.emissiveColor.set(.76,.75,.67);
+  const pages=k.merge('shen.pages',mat);
+  pages.parent=grip;
+  pages.position.set(-.099,0,-.013);
+  pages.isPickable=false;
+  return pages;
+}
+
 export class TeacherModel {
   readonly ready: Promise<void>;
   readonly root: TransformNode;
@@ -142,8 +168,13 @@ export class TeacherModel {
   private readonly rim: PointLight;
   private readonly faceFx: TransformNode;
   private readonly hands: TransformNode;
-  private readonly clasps: Mesh;
-  private readonly portrait:ReturnType<typeof sculptHead>;
+  private readonly pages: Mesh;
+  private readonly windowHand: TransformNode;
+  private clasps?: Mesh;
+  readonly pupils: Mesh;
+  private cover = 0;
+  private readonly visibleParts: AbstractMesh[];
+  private portrait?:ReturnType<typeof sculptHead>;
   private readonly shoes:Mesh[];
   private readonly facePoint = new Vector3(0,.173,.098);
   private readonly worldHead = Matrix.Identity();
@@ -152,6 +183,11 @@ export class TeacherModel {
   private readonly pelvis = Vector3.Zero();
   private walk = 0;
   private read = 0;
+  private carry = 0;
+  private brace = 0;
+  private inspect = 0;
+  private lower = 0;
+  private unfold = 0;
   private bend = 0;
   private time = 0;
   private phase = 0;
@@ -177,18 +213,19 @@ export class TeacherModel {
     }
     this.hands = new TransformNode('hands',scene);
     this.hands.parent = this.root;
-    this.clasps = makeRegister(scene,this.hands,ledgerTitle);
-    this.clasps.parent=this.root;
-    const textiles=dressShen(this.root,this.skeleton);
+    makeRegister(scene,this.hands,ledgerTitle);
+    this.pages = registerPages(scene,this.hands);
+    this.windowHand = new TransformNode('shen.wrist',scene);
+    this.windowHand.parent = this.root;
     this.faceFx = new TransformNode('proctor.head',scene);
     this.faceFx.parent=this.root;
-    this.portrait=sculptHead(this.faceFx);
-    this.ready=this.portrait.ready;
+    this.pupils=createGlints(this.faceFx);
     this.shoes=[courtShoe(scene,this.root,-1),courtShoe(scene,this.root,1)];
+    // 低头时脸可能已出画，但露在窗边的手、红册或鞋子仍会暴露换位。
+    this.visibleParts=[this.pupils,...this.shoes];
     // Fabric and hair catch light from the window in world space as she
     // turns. Keep the face bounce separate, with four lights per surface.
     this.rim=new PointLight('shen.window',new Vector3(3.4,2.85,-2.96),scene);
-    this.rim.includedOnlyMeshes=textiles;
     this.rim.diffuse.set(.33,.67,.67);
     this.rim.specular.set(.27,.66,.73);
     this.rim.range=8;
@@ -197,12 +234,39 @@ export class TeacherModel {
     this.light.parent=this.faceFx;
     this.light.specular=hex('#657e80');
     this.light.range=1.18;
-    this.light.includedOnlyMeshes = this.root.getChildMeshes().filter(m=>!textiles.some(t=>m===t));
     this.light.intensity=0;
+    this.update(0,idleTeacherPose(),true);
+    this.ready=this.load(scene);
+  }
+
+  private async load(scene:Scene) {
+    const model=await loadShen(this.root,this.skeleton,this.hands,this.windowHand);
+    let textiles:Mesh[];
+    if(model){
+      textiles=model.textiles;
+      this.portrait=sculptHead(this.faceFx,model.head);
+      this.pupils.position.z=this.portrait.depth(29.3,175)/1000+.0008-
+        this.pupils.getBoundingInfo().boundingBox.center.z;
+    }else{
+      // 旧缓存中可能没有新版 GLB，仍保留原有的巡考与扶窗表现。
+      textiles=dressShen(this.root,this.skeleton);
+      registerHand(scene,this.hands,1);
+      registerHand(scene,this.windowHand,-1);
+      this.clasps=legacyClasps(scene);
+      this.clasps.parent=this.root;
+      this.visibleParts.push(this.clasps);
+      this.portrait=sculptHead(this.faceFx);
+    }
+    this.visibleParts.push(...this.windowHand.getChildMeshes(),...this.hands.getChildMeshes());
+    this.rim.includedOnlyMeshes=textiles;
+    this.light.includedOnlyMeshes=this.root.getChildMeshes().filter(m=>!textiles.some(t=>m===t));
+    await this.portrait.ready;
     this.update(0,idleTeacherPose(),true);
   }
 
-  get pupils() { return this.portrait.pupils; }
+  get pagePosition() { return this.pages.getBoundingInfo().boundingBox.centerWorld; }
+
+  inView(camera: Camera) { return this.root.isEnabled() && this.visibleParts.some(part => camera.isInFrustum(part)); }
 
   setVisible(visible: boolean) { this.root.setEnabled(visible); }
 
@@ -214,6 +278,17 @@ export class TeacherModel {
     this.phase=(this.phase+dt*p.speed/.9*2*Math.PI)%(2*Math.PI);
     this.walk=blend(this.walk,clamp(p.speed/.8),8);
     this.read=blend(this.read,Number(p.reading),5);
+    const cover=Number(p.cover || p.scare);
+    this.cover=blend(this.cover,cover,4);
+    if(Math.abs(this.cover-cover)<.001)this.cover=cover;
+    const carry=p.outside || p.inspect || p.press || p.rage ? p.carry : .85-.81*this.cover;
+    this.carry=blend(this.carry,p.reading ? 1 : carry,8);
+    this.brace=blend(this.brace,p.brace,14);
+    this.inspect=blend(this.inspect,p.inspect,14);
+    this.lower=blend(this.lower,p.lower,24);
+    this.unfold=blend(this.unfold,p.pages,24);
+    this.pages.isVisible=this.unfold>.025;
+    this.pages.rotation.y=2.48*this.unfold;
     this.bend=blend(this.bend,p.lean,8);
     const rage=clamp(p.rage);
     const step=Math.sin(this.phase)*this.walk;
@@ -225,7 +300,8 @@ export class TeacherModel {
     const offset=.94*Math.hypot(1,MOON_SKEW)/MOON_DROP;
     this.cast.rotation.y=angle;
     this.cast.position.set(Math.sin(angle)*offset,.003,Math.cos(angle)*offset);
-    this.cast.isVisible=p.y===0 && rage<.8;
+    this.cast.isVisible=!p.outside && p.y===0 && rage<.8;
+    this.shadow.isVisible=!p.outside;
     const b=this.bones;
     b[0].setPosition(this.pelvis.set(0,.93-.008*Math.abs(step),-.015));
     b[1].setYawPitchRoll(.042*step,lean+.006*Math.sin(this.time*1.47),-.027+.013*step);
@@ -234,21 +310,48 @@ export class TeacherModel {
       const thigh=3+2*i, arm=7+2*i;
       b[thigh].setYawPitchRoll(0,.21*sign*step,0);
       b[thigh+1].setYawPitchRoll(0,.44*this.walk*Math.max(0,sign*Math.cos(this.phase)),0);
-      b[arm].setYawPitchRoll(0,-.042*sign*step-.31*this.read,sign*.04*this.read);
-      b[arm+1].setYawPitchRoll(0,-.32*this.read,0);
+      const brace = i === 0 ? this.brace : 0;
+      b[arm].setYawPitchRoll(0,-.042*sign*step-.31*this.carry-.75*brace,sign*(.04*this.carry+.08*brace));
+      b[arm+1].setYawPitchRoll(0,-.32*this.carry-.16*brace,0);
     }
     const rel=clamp(wrapAngle(p.lookYaw-p.bodyYaw),-1.38,1.38);
     const twitch=p.scare ? .022*Math.sin(27*this.time)+.013*Math.sin(43*this.time) : 0;
     const pitch=clamp(p.lookPitch-lean+.33*this.read+.033*(1-rage),-1.32,1.1)+twitch;
-    const tilt=-.322+.17*this.read+.46*rage+twitch;
+    const tilt=(-.045-.277*this.cover)*(1-.56*this.read)*(1-rage)+.138*rage+twitch;
     b[2].setYawPitchRoll(rel,pitch,tilt);
     // Rotate about the base of the skull rather than the bottom of the neck.
     const pivot=.118, rot=b[2].getLocalMatrix().m;
     const nod=smooth((pitch-.14)/.45);
-    const cant=.046-.031*this.read-.036*rage;
+    const cant=.013+.019*this.cover*(1-this.read)*(1-rage);
     b[2].setPosition(this.pelvis.set(cant-pivot*rot[4],.568+pivot*(1-rot[5])+.008*nod,-.013-pivot*rot[6]+.033*nod));
-    b[11].setPosition(this.pelvis.set(.012*step,-.083+.32*this.read,.195+.156*this.read));
-    b[11].setYawPitchRoll(.07*step,.51*this.read,.095-.07*this.read);
+    // 左手与袖口共用腕骨。松开红册后手指翻向窗玻璃，右手继续夹住册脊。
+    const chest=this.inspect*this.unfold;
+    const spine=this.inspect*clamp(1-this.lower-this.unfold);
+    const lift=-.118+.431*this.carry+.095*this.brace;
+    const bookY=lift+(.39-lift)*spine+(.435-lift)*chest+(.115+.106*this.brace-lift)*this.lower;
+    const forward=.195+.156*this.carry-.13*this.lower;
+    // 右手沿肋侧收册，左手仍贴在同一扇玻璃上。近身时让册面平落在桌角。
+    const pressY=-.196*Math.cos(lean)+.61*Math.sin(lean);
+    const pressZ=.196*Math.sin(lean)+.61*Math.cos(lean);
+    const paneYaw=Math.PI/2-p.bodyYaw;
+    for (let i=0;i<2;i++) {
+      const joint=i?17:11, u=i ? this.brace : 0;
+      const press=i ? 0 : p.press;
+      // 巡考时左掌横扣在封面上方。查册、扶窗和压桌动作接管前先松开。
+      const hug=i ? (1-this.cover)*(1-this.inspect)*(1-this.brace)*(1-p.press)*(1-this.read) : 0;
+      const x=.012*step-.036*chest+.19*this.lower-.017*hug;
+      const y=bookY+(pressY-bookY)*press+.132*hug, z=forward+(pressZ-forward)*press+.012*hug;
+      const pitch=.51*this.carry-.38*chest-.46*this.lower-.45*spine-.37*(1-this.cover)*(1-this.inspect)*(1-this.read);
+      b[joint].setPosition(this.pelvis.set(
+        x+(.57*Math.sin(paneYaw)-.13*Math.cos(paneYaw)-x)*u, y+(.638-y)*u,
+        z+(.57*Math.cos(paneYaw)+.13*Math.sin(paneYaw)-z)*u));
+      const yaw=p.bookYaw*(spine+chest)-Math.PI/2*spine;
+      // 摊开时左手托住侧边，让白页从两手之间翻出。扶窗时仍由玻璃的位置决定腕姿。
+      const roll = .095 + .94*hug - .07*this.carry - (i ? 0 : 1.56)*chest - .16*this.lower;
+      b[joint].setYawPitchRoll(.07*step+yaw*(1-u-press)+wrapAngle(paneYaw)*u,
+        pitch*(1-u-press)-2.87*u+(Math.PI/2-lean)*press,
+        roll*(1-u-press)-.19*u);
+    }
     this.hairYaw=blend(this.hairYaw,.22*rel,4);
     this.hairBend=blend(this.hairBend,.036*step-.75*lean-.061*nod,5);
     b[12].setYawPitchRoll(this.hairYaw,this.hairBend,.012*Math.sin(this.time*1.23)+.014*step);
@@ -260,21 +363,25 @@ export class TeacherModel {
     const dip=clamp(this.endPitch-this.hairBend,-.12,.12);
     b[15].setYawPitchRoll(lag,.47*dip+.026*this.read,.33*lag+.017*Math.sin(this.time*1.7)+.014*step);
     b[16].setYawPitchRoll(lag*.82,.63*dip,-.18*lag+.012*Math.cos(this.time*1.46)-.01*step);
-    this.parting=blend(this.parting,p.scare ? 1 : 0,p.scare ? 23 : 9);
+    this.parting=blend(this.parting,p.scare ? 1 : .48*(1-this.cover),p.scare ? 23 : 9);
     b[13].setPosition(this.pelvis.set(.048*this.parting+.013*lag,0,.004*this.parting));
     b[14].setPosition(this.pelvis.set(-.021*this.parting+.009*lag,0,0));
     const eyelid=p.scare ? 0 : Math.max(this.read*.55,1-smooth(Math.abs(this.time%10.4-8.3)/.17));
     this.scareTime=p.scare ? (snap ? 1 : this.scareTime+dt) : 0;
-    this.portrait.setScare(p.scare,this.scareTime,this.parting);
-    this.portrait.setLids(eyelid);
-    this.portrait.pupils.isVisible=eyelid<.36;
-    this.portrait.glints.emissiveColor.set(.28,.33,.32);
+    this.portrait?.setStage(this.cover);
+    this.portrait?.setScare(p.scare,this.scareTime,this.parting);
+    this.portrait?.setLids(eyelid);
+    this.pupils.isVisible=eyelid<.36;
     this.light.diffuse.set(.82,.91,.94);
     this.light.position.set(p.scare ? -.16 : -.27,p.scare ? .29 : .31,.44);
-    this.light.intensity=p.scare ? .76+.035*Math.sin(13*this.time) : .36;
+    const atPane=p.outside && p.x<0;
+    if (atPane) this.rim.position.set(p.x+1.32,2.31,p.z-.58);
+    else this.rim.position.set(3.4,2.85,-2.96);
+    this.light.intensity=p.scare ? .76+.035*Math.sin(13*this.time) : atPane ? 1.24 : .36;
     this.skeleton.computeAbsoluteMatrices(true);
     this.hands.setPreTransformMatrix(b[11].getAbsoluteMatrix());
-    this.clasps.setPreTransformMatrix(b[1].getAbsoluteMatrix());
+    this.windowHand.setPreTransformMatrix(b[17].getAbsoluteMatrix());
+    this.clasps?.setPreTransformMatrix(b[1].getAbsoluteMatrix());
     this.faceFx.setPreTransformMatrix(b[2].getAbsoluteMatrix());
     this.shoes[0].setPreTransformMatrix(b[4].getAbsoluteMatrix());
     this.shoes[1].setPreTransformMatrix(b[6].getAbsoluteMatrix());

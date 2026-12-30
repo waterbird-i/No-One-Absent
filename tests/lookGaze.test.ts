@@ -24,8 +24,9 @@ describe('2.1 gaze state is read from the look pitch, not from a key', () => {
     expect(PaperEnterDeg).toBeGreaterThan(PaperExitDeg);
   });
 
-  it('a phone in hand ignores the pitch (space owns that state)', () => {
-    expect(gazeFromPitch(GazeState.Phone, 80)).toBe(GazeState.Phone);
-    expect(gazeFromPitch(GazeState.Phone, -60)).toBe(GazeState.Phone);
+  it('looking up works with the phone open and retains the desk hysteresis', () => {
+    expect(gazeFromPitch(GazeState.Phone, 80)).toBe(GazeState.Paper);
+    expect(gazeFromPitch(GazeState.Phone, MID)).toBe(GazeState.Paper);
+    expect(gazeFromPitch(GazeState.Phone, -60)).toBe(GazeState.LookingAround);
   });
 });

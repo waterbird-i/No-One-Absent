@@ -103,8 +103,9 @@ export function hangCurtains(scene: Scene) {
 
   // Integrate each vertical strip by arc length. A gust lifts the free hem
   // without stretching the top seam or pushing the whole curtain like a board.
-  function pose(t:number) {
+  function pose(t:number, sweep = 0) {
     for (let j=0; j<panels.length; j++) {
+      const draw = j >= panels.length-2 ? sweep : 0;
       // The draught travels down the room. Pairs share a gust, but one
       // edge trails the other and a loose panel lifts higher than its mate.
       const phase = t*1.08 + j*.74;
@@ -120,12 +121,13 @@ export function hangCurtains(scene: Scene) {
           const pleat = Math.sin(shape[i]+.82*v*flutter);
           // Keep the rolling folds local. Large changes in the tangent
           // between adjacent threads would make them cross near the hem.
-          const angle = gust*(.19+1.65*v-.59*v**5) + .19*flutter*v + .046*pleat*v;
+          const angle = (gust*(.19+1.65*v-.59*v**5) + .19*flutter*v + .046*pleat*v)*(1-.76*draw);
           if (y) {
             px -= length*Math.sin(angle);
             py -= length*Math.cos(angle);
           }
-          const z = panels[j] + (u-.5)*(.31+.42*v) + v*(.12+.13*flutter+.12*Math.cos(phase-v*3));
+          const z = panels[j] + (u-.5)*(.31+.42*v+draw*.69) + v*(.12+.13*flutter+.12*Math.cos(phase-v*3))
+            + draw*(j%2 ? -.63 : .52);
           // Let short gusts settle against the sill. In a stronger gust
           // the fabric arcs above the shoulders before drifting inward.
           const clear=Math.min(1,Math.max(0,(3.16-px)/.64));
@@ -137,7 +139,7 @@ export function hangCurtains(scene: Scene) {
           xyz[idx+2] = z;
           const lit=backlight[i]*(.87+.19*pleat+.18*flutter*v);
           rgb[4*i]=lit*.84;rgb[4*i+1]=lit;rgb[4*i+2]=lit;
-          rgb[4*i+3]=.9+.1*Math.cos(2*shape[i]);
+          rgb[4*i+3]=.9+.1*Math.cos(2*shape[i])+draw*.56;
           shadow[idx] = dx-dy/MOON_DROP;
           shadow[idx+1] = .002;
           shadow[idx+2] = z+dy*MOON_SKEW/MOON_DROP;
@@ -163,13 +165,15 @@ export function hangCurtains(scene: Scene) {
   const cloth = layer(fabric, xyz);
   const projected = layer(shade, shadow);
   let last = -1;
-  return (time:number, light:number, fast:boolean) => {
+  let sweep = 0;
+  return (time:number, light:number, fast:boolean, closing = 0) => {
     const level = .17 + .96*light;
     fabric.emissiveColor.set(level*.94,level,level);
     projected.isVisible = !fast && light>.08;
     if (time-last < 1/(fast ? 12 : 24)) return;
+    sweep = Math.max(closing, sweep - (time-last)*1.65);
     last = time;
-    pose(time);
+    pose(time,sweep);
     cloth.updateVerticesData(VertexBuffer.PositionKind, xyz);
     cloth.updateVerticesData(VertexBuffer.ColorKind, rgb);
     if (projected.isVisible) projected.updateVerticesData(VertexBuffer.PositionKind, shadow);

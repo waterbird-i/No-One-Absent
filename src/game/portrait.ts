@@ -92,9 +92,39 @@ function frontDepth(x:number,y:number) {
   return (front+back)*.5+(front-back)*.5*facialPlane(f,y)+relief(x,y);
 }
 
+// 从导入的面部网格缓存眼周及面颊深度（毫米），眼睑和血泪共用同一曲面。
+function cheekDepth(head:Mesh) {
+  const points=head.getVerticesData(VertexBuffer.PositionKind)!;
+  const indices=head.getIndices()!;
+  const grid=new Float32Array(121*111);
+  for(let i=0;i<indices.length;i+=3){
+    const a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
+    const ax=points[a]*1000,ay=points[a+1]*1000;
+    const bx=points[b]*1000,by=points[b+1]*1000;
+    const cx=points[c]*1000,cy=points[c+1]*1000;
+    const det=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
+    if(Math.abs(det)<1e-6)continue;
+    for(let y=Math.max(90,Math.ceil(Math.min(ay,by,cy)));y<=Math.min(200,Math.max(ay,by,cy));y++){
+      for(let x=Math.max(-60,Math.ceil(Math.min(ax,bx,cx)));x<=Math.min(60,Math.max(ax,bx,cx));x++){
+        const u=((by-cy)*(x-cx)+(cx-bx)*(y-cy))/det;
+        const v=((cy-ay)*(x-cx)+(ax-cx)*(y-cy))/det;
+        if(u<0 || v<0 || u+v>1)continue;
+        const j=(y-90)*121+x+60;
+        grid[j]=Math.max(grid[j],1000*(u*points[a+2]+v*points[b+2]+(1-u-v)*points[c+2]));
+      }
+    }
+  }
+  return (x:number,y:number)=>{
+    const h=faceHeight(y)*1000;
+    const j=(Math.floor(h)-90)*121+Math.floor(x)+60;
+    const u=x-Math.floor(x),v=h-Math.floor(h);
+    return (1-v)*((1-u)*grid[j]+u*grid[j+1])+v*((1-u)*grid[j+121]+u*grid[j+122]);
+  };
+}
+
 // The two trails advance at different rates from the tear ducts. Follow
 // the cheek surface in head space, including during the camera rush.
-function tearTracks(parent:TransformNode) {
+function tearTracks(parent:TransformNode, depth:typeof frontDepth) {
   const scene=parent.getScene(), mesh=new Mesh('shen.tears',scene);
   const data=new VertexData();
   const rows=88,cols=8;
@@ -117,7 +147,7 @@ function tearTracks(parent:TransformNode) {
           const u=j/cols*2-1, x=x0+width*u;
           positions[3*p]=x/1000;
           positions[3*p+1]=faceHeight(y);
-          positions[3*p+2]=(frontDepth(x,y)+.34+(.51+.56*bead)*(1-u*u))/1000;
+          positions[3*p+2]=(depth(x,y)+.34+(.51+.56*bead)*(1-u*u))/1000;
           if(!init)continue;
           const line=j===5 ? .066+.15*bead : 0;
           colors.push(.21+.15*(1-u*u)+line,.024+line*.37,.033+line*.35,(.74+.15*bead)*(1-u**4));
@@ -162,7 +192,7 @@ function lidMargin(u:number,amount:number) {
 
 // The upper rim rolls outwards into a tapered wing. Its profile changes
 // with the lid, so there is a visible edge from three-quarter view too.
-function lashLine(parent:TransformNode) {
+function lashLine(parent:TransformNode, depth:typeof frontDepth) {
   const scene=parent.getScene(), mesh=new Mesh('shen.lashLine',scene);
   const data=new VertexData(), cols=48;
   const positions:number[]=[], colors:number[]=[], indices:number[]=[];
@@ -176,7 +206,7 @@ function lashLine(parent:TransformNode) {
         const root=irisX+.6+u*16.5;
         const x=side*(root+t*weight*(1.1+2.1*u));
         const y=lidMargin(u,amount)+weight*(t-.24)*(1.09+.54*u-.4*amount);
-        const z=frontDepth(side*root,lidMargin(u,amount))+.34+
+        const z=depth(side*root,lidMargin(u,amount))+.34+
           weight*(1.08+2.5*t-.5*t*t);
         positions[3*p]=x/1000;
         positions[3*p+1]=faceHeight(y);
@@ -205,9 +235,9 @@ function lashLine(parent:TransformNode) {
 
 // The upper lids travel along the corneas, from the crease down to the
 // tear line. Only this small patch changes as the teacher reads or blinks.
-function eyeLids(parent:TransformNode,skin:StandardMaterial) {
+function eyeLids(parent:TransformNode,skin:StandardMaterial,depth:typeof frontDepth) {
   const cols=48, rows=10;
-  const lashes=lashLine(parent);
+  const lashes=lashLine(parent,depth);
   const data=new VertexData();
   const positions:number[]=[], colors:number[]=[], indices:number[]=[], uv:number[]=[];
   const mesh=new Mesh('shen.lids',parent.getScene());
@@ -224,7 +254,7 @@ function eyeLids(parent:TransformNode,skin:StandardMaterial) {
         const lift=(.33+.72*t)*arch;
         positions[3*p]=x/1000;
         positions[3*p+1]=faceHeight(y);
-        positions[3*p+2]=(frontDepth(x,y)+lift)/1000;
+        positions[3*p+2]=(depth(x,y)+lift)/1000;
         if(!init)continue;
         const shade=(j===rows ? .12 : j===rows-1 ? .35 : .69-.16*t);
         colors.push(.96*shade,.98*shade,shade,1);
@@ -256,7 +286,7 @@ function eyeLids(parent:TransformNode,skin:StandardMaterial) {
   };
 }
 
-export function sculptHead(parent:TransformNode) {
+function legacyHead(parent:TransformNode) {
   const scene=parent.getScene();
   const data=new VertexData();
   const positions:number[]=[], uv:number[]=[], indices:number[]=[], colors:number[]=[];
@@ -295,6 +325,23 @@ export function sculptHead(parent:TransformNode) {
   VertexData.ComputeNormals(positions,indices,data.normals);
   const head=new Mesh('shen.portrait',scene);
   data.applyToMesh(head);
+  return head;
+}
+
+export function sculptHead(parent:TransformNode,head=legacyHead(parent)) {
+  const scene=parent.getScene();
+  const manager=head.morphTargetManager;
+  const smile=manager?.getTargetByName('Smile')?.getPositions();
+  const rest=smile ? head.getVerticesData(VertexBuffer.PositionKind,false,true)! : null;
+  const posed=rest?.slice();
+  // 只在表情过渡时更新同一个顶点缓冲，避免在开合册时来回切换着色器和 VAO。
+  if(smile && manager){
+    head.morphTargetManager=null;
+    manager.dispose();
+    head.markVerticesDataAsUpdatable(VertexBuffer.PositionKind,true);
+  }
+  let previous=-1;
+  const depth=smile ? cheekDepth(head) : frontDepth;
   head.parent=parent;
   head.isPickable=false;
   head.receiveShadows=true;
@@ -307,7 +354,15 @@ export function sculptHead(parent:TransformNode) {
   head.material=skin;
   const {calm,bloodshot,ready}=complexion(scene);
   skin.diffuseTexture=calm;
-  const trails=tearTracks(parent);
+  const trails=tearTracks(parent,depth);
+  function setStage(cover:number) {
+    if(!smile || !rest || !posed || previous===cover)return;
+    previous=cover;
+    for(let i=1;i<posed.length;i+=3)posed[i]=smile[i]+(rest[i]-smile[i])*cover;
+    head.updateVerticesData(VertexBuffer.PositionKind,posed);
+    skin.diffuseColor.set(.395-.092*cover,.428+.046*cover,.435+.09*cover);
+    skin.emissiveColor.set(.17-.03*cover,.193+.015*cover,.207+.02*cover);
+  }
   function setScare(active:boolean,elapsed:number,parting:number) {
     if(lighting)lighting.part=parting;
     const map=active ? bloodshot : calm;
@@ -315,6 +370,11 @@ export function sculptHead(parent:TransformNode) {
     trails(active,elapsed);
   }
 
+  return {ready,setLids:eyeLids(parent,skin,depth),setScare,setStage,depth};
+}
+
+export function createGlints(parent:TransformNode) {
+  const scene=parent.getScene();
   // Limbus and pinpoint reflections sit on the curved eye surface, and
   // remain attached to the head during the approach.
   const k=new Kit(scene,'shen.cornea');
@@ -324,7 +384,8 @@ export function sculptHead(parent:TransformNode) {
   }
   const glints=flatMaterial(scene,'shen.glints',Color3.Black(),hex('#9cc5be'));
   glints.disableLighting=true;
+  glints.emissiveColor.set(.28,.33,.32);
   const pupils=k.merge('teacher.pupils',glints);
   pupils.parent=parent;pupils.isPickable=false;
-  return {ready,pupils,glints,setLids:eyeLids(parent,skin),setScare};
+  return pupils;
 }

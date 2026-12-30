@@ -5,6 +5,17 @@ import {
 } from '../src/core';
 
 describe('2.4 death curve: the five stages hold', () => {
+  it('fits the night exam into five deaths and leaves the long campaign unchanged', () => {
+    const curve = DeathCurve.night();
+    const stages = [1,2,3,4,5].map(n => curve.evaluate(n));
+    expect(stages.map(p => p.faceAppears)).toEqual([true,true,true,true,false]);
+    expect(stages.map(p => p.cameraRush)).toEqual([1,0,0,0,0]);
+    expect(stages[2].audioDelaySeconds).toBeGreaterThan(0);
+    expect(stages[3].stingerVolume).toBe(0);
+    expect(stages[4].eventless).toBe(true);
+    expect(new DeathCurve().evaluate(5).eventless).toBe(false);
+  });
+
   it('stage one is a full jump scare', () => {
     const p = new DeathCurve().evaluate(1);
     expect(p.stingerVolume).toBe(1);

@@ -2,10 +2,11 @@ import {
   ImportMeshAsync, Color3, DirectionalLight, DynamicTexture, GlowLayer, HemisphericLight, Mesh, MeshBuilder, ShadowGenerator,
   StandardMaterial, TransformNode, Vector3, UniversalCamera, type AbstractMesh, Scene, VertexData,
 } from '../babylon';
+import { buildCorridor } from './corridor';
 import { furnish, wear } from './interior';
 import { MOON_DROP, MOON_SKEW } from './curtains';
 import type { Quality } from './graphics';
-import { ClassroomLayout, DeterministicRng, wrapAngle, yawTo, type StringTable } from '../core';
+import { ClassroomLayout, DeterministicRng, wrapAngle, yawTo, type Point2, type StringTable } from '../core';
 import { buildClass, type StudentMesh } from './characters';
 import { flatMaterial, hex, Kit, vertexColorMaterial } from './lowpoly';
 import { drawBlackboard, drawBoardNewspaper, drawClockFace, drawRules, drawSky, terrazzoTexture, wornDesk } from './roomTextures';
@@ -20,12 +21,16 @@ export interface RoomFrame {
   stare: number;
   /** 玩家眼睛（回头看的目标）。 */
   eye: Vector3;
+  anomalySpot?: Vector3 | null;
+  teacher?: Point2;
+  rainCurtain?: number;
+  rainPrint?: number;
 }
 
 const C = {
   wall: hex('#aeac95'), wainscot: hex('#30524b'), trim: hex('#304d42'), ceiling: hex('#8f998e'),
   frame: hex('#353a32'), sill: hex('#7d826d'), rail: hex('#41534e'),
-  door: hex('#8f4b36'), doorFrame: hex('#6b3526'), doorGlass: hex('#2c3a44'), metal: hex('#b9bec2'),
+  doorFrame: hex('#6b3526'), metal: hex('#b9bec2'),
   deskTop: hex('#b28b65'), deskBox: hex('#c9996a'), steel: hex('#324c4c'), seat: hex('#dba86b'),
   paper: hex('#f4f1e8'), podium: hex('#a8784e'), podiumEdge: hex('#7e5636'),
   lectern: hex('#694538'), lecternTop: hex('#947254'), lecternPanel: hex('#583c2e'),
@@ -46,6 +51,7 @@ const SILL = 0.9;
 const WIN_TOP = 2.5;
 const FANS: [number, number][] = [[-1.6, -1.0], [1.6, 0.6]];
 const FAN_RPS = 0.23;
+const GLANCE_END = 1.8;
 
 class TubeGlow extends GlowLayer {
   inView = true;
@@ -101,6 +107,7 @@ export class Classroom {
   readonly anomalySpots: Vector3[];
   readonly material: StandardMaterial;
   readonly shadows: ShadowGenerator;
+  private readonly corridor: ReturnType<typeof buildCorridor>;
   private readonly atmosphere: ReturnType<typeof wear>;
   hallDark = false;
   readonly interiorReady: Promise<void>;
@@ -118,6 +125,13 @@ export class Classroom {
 
   private readonly hemi: HemisphericLight;
   private readonly sun: DirectionalLight;
+  private story = 0;
+  private storyAge = 0;
+  private boardTitle = '';
+  private boardHeader = '';
+  private readonly failingTube: Mesh;
+  private readonly schoolbag: Mesh;
+  private readonly shoes: Mesh;
   private readonly tubeMat: StandardMaterial;
   private readonly skyTex: DynamicTexture;
   private readonly haze: Mesh;
@@ -130,6 +144,8 @@ export class Classroom {
   private roomTime = 0;
   private fast = false;
   private poseAge = 0;
+  private glancing: StudentMesh[] = [];
+  private glanceAge = 0;
 
   constructor(private readonly scene: Scene, private readonly table: StringTable, readonly layout: ClassroomLayout = new ClassroomLayout()) {
     const L = layout;
@@ -167,11 +183,11 @@ export class Classroom {
     this.glow.intensity = .51;
 
     // ── 墙、天花、护墙板、门、窗框、窗帘。
-    const T = 0.2;
+    const T = L.wallThickness;
     const shell = new Kit(scene, 'shell');
     shell.box(C.wall, [W + 2 * T, H, T], [0, H / 2, z0 - T / 2]);
     shell.box(C.wall, [W + 2 * T, H, T], [0, H / 2, z1 + T / 2]);
-    shell.box(C.wall, [T, H, D], [x0 - T / 2, H / 2, 0]);
+    this.corridor = buildCorridor(scene, L, shell, vc);
     let from = z0;
     for (const w of WINDOWS) {
       const a = w - WIN_W / 2;
@@ -185,19 +201,9 @@ export class Classroom {
 
     shell.box(C.wainscot, [W, SILL, 0.02], [0, SILL / 2, z0 + 0.01]);
     shell.box(C.wainscot, [W, SILL, 0.02], [0, SILL / 2, z1 - 0.01]);
-    shell.box(C.wainscot, [0.02, SILL, D], [x0 + 0.01, SILL / 2, 0]);
     shell.box(C.wainscot, [0.02, SILL, D], [x1 - 0.01, SILL / 2, 0]);
     shell.box(C.trim, [W, 0.04, 0.035], [0, SILL + 0.02, z0 + 0.017]);
     shell.box(C.trim, [W, 0.04, 0.035], [0, SILL + 0.02, z1 - 0.017]);
-    shell.box(C.trim, [0.035, 0.04, D], [x0 + 0.017, SILL + 0.02, 0]);
-
-    for (const dz of [-3.75, 3.7]) {
-      shell.box(C.doorFrame, [0.08, 2.16, 1.06], [x0 + 0.03, 1.08, dz]);
-      shell.box(C.door, [0.06, 2.06, 0.92], [x0 + 0.05, 1.03, dz]);
-      shell.box(C.doorFrame, [0.065, 0.18, 0.92], [x0 + 0.052, 0.09, dz]);
-      shell.box(C.doorGlass, [0.02, 0.44, 0.32], [x0 + 0.085, 1.55, dz]);
-      shell.box(C.metal, [0.06, 0.03, 0.12], [x0 + 0.1, 1.0, dz + 0.34]);
-    }
 
     // Old surface wiring, conduit clips and a row of ceramic fuses above the classroom doors.
     for (const y of [2.89,2.94]) {
@@ -205,7 +211,7 @@ export class Classroom {
       shell.box(C.metal,[.026,.019,D],[x0+.032,y,0]);
       for (let i=0;i<9;i++) shell.box(C.steel,[.04,.048,.046],[-3.74+i*.93,y,z0+.034]);
     }
-    for (const q of [-3.75,3.7]){
+    for (const q of L.hallDoors){
       shell.box(C.doorFrame,[.14,.22,.72],[x0+.08,2.48,q]);
       for(let j=-3;j<=3;j++)shell.box(C.metal,[.03,.125,.06],[x0+.161,2.48,q+.09*j]);
       shell.box(C.steel,[.03,.62,.017],[x0+.028,2.64,q]);
@@ -331,6 +337,7 @@ export class Classroom {
 
     // ── 天花：六盏日光灯（灯管单独一个发光网格）、两台吊扇。
     const tubes = new Kit(scene, 'tubes');
+    const failing = new Kit(scene, 'tube.middle');
     // Heavier painted lintels interrupt the old concrete ceiling. Exposed
     // wiring is clipped to the beam rather than a full bright square grid.
     for(const z of [-1.3,1.3]) {
@@ -355,13 +362,15 @@ export class Classroom {
         }
         for (const s of [-1, 1]) shell.cyl(C.metal, 0.008, 0.008, 0.28, [fx, H - 0.14, fz + s * 0.5], undefined, undefined, 4);
         const live = (fx>0 && fz===-2.6) || (fx<0 && fz===0);
-        for (const s of [-1, 1]) (live ? tubes : shell).cyl(live ? C.white : C.sill, 0.032, 0.032, 1.2, [fx + s * 0.035, H - 0.335, fz], [Math.PI / 2, 0, 0], undefined, 8);
+        for (const s of [-1, 1]) (live ? (fz === 0 ? failing : tubes) : shell).cyl(live ? C.white : C.sill, 0.032, 0.032, 1.2, [fx + s * 0.035, H - 0.335, fz], [Math.PI / 2, 0, 0], undefined, 8);
       }
     }
     this.tubeMat = flatMaterial(scene, 'room.tube', Color3.White(), hex('#eef6ff'));
     this.tubeMat.disableLighting = true;
     const tubeMesh = tubes.merge('room.tubes', this.tubeMat);
     this.glow.addIncludedOnlyMesh(tubeMesh);
+    this.failingTube = failing.merge('room.middle', this.tubeMat);
+    this.glow.addIncludedOnlyMesh(this.failingTube);
     for (const [fx, fz] of FANS) {
       shell.cyl(C.metal, 0.03, 0.03, 0.3, [fx, H - 0.15, fz], undefined, undefined, 6);
       shell.cyl(C.fan, 0.26, 0.22, 0.1, [fx, H - 0.33, fz], undefined, undefined, 12);
@@ -381,7 +390,7 @@ export class Classroom {
     // ── 课桌椅、每张桌上的卷子和文具、坐着的学生、玩家自己的腿。
     const desks = new Kit(scene, 'desks');
     const rng = new DeterministicRng(20260923);
-    this.atmosphere = wear(scene);
+    this.atmosphere = wear(scene, L);
     this.interiorReady = furnish(scene, L, m => this.addCaster(m));
     const occupied: {x:number; z:number}[] = [];
     L.rows.forEach((_, r) => L.cols.forEach((__, c) => {
@@ -399,8 +408,7 @@ export class Classroom {
       }
       if (!isPlayer && !isEmpty && rng.nextFloat() < 0.35) desks.cyl(BOTTLES[rng.next(BOTTLES.length)]!, 0.06, 0.065, 0.2, [d.x + 0.24, 0.865, d.z - 0.15], undefined, undefined, 10);
       if (isPlayer) {
-        desks.box(C.white, [0.045, 0.012, 0.025], [d.x + 0.2, 0.772, d.z - 0.14], [0, 0.4, 0]);
-        desks.cyl(hex('#2b2b33'), 0.011, 0.011, 0.15, [d.x + 0.19, 0.772, d.z + 0.05], [Math.PI / 2, 0.35, 0], undefined, 6);
+        desks.box(C.white, [0.045, 0.012, 0.025], [d.x + 0.224, 0.772, d.z - 0.174], [0, 0.4, 0]);
         for (const s of [-1, 1]) {
           desks.limb(C.navy, 0.072, [seat.x + s * 0.09, 0.54, seat.z - 0.02], [seat.x + s * 0.1, 0.53, seat.z - 0.36]);
           desks.limb(C.navy, 0.06, [seat.x + s * 0.1, 0.53, seat.z - 0.36], [seat.x + s * 0.105, 0.1, seat.z - 0.4]);
@@ -449,8 +457,31 @@ export class Classroom {
     });
 
     const pd = L.playerDesk;
-    this.desk = new Vector3(pd.x, 0.766, pd.z);
-    const surface = this.texturedPlane(scene, 'room.deskSurface', 0.6, 0.42, wornDesk(scene), Color3.Black());
+    this.desk = new Vector3(pd.x, L.deskSurface.y, pd.z);
+    const bag = new Kit(scene, 'satchel');
+    const { x, z } = L.desk(L.emptyCol, L.emptyRow);
+    const y = this.desk.y;
+    const canvas = hex('#773033'), trim = hex('#42212a');
+    bag.box(canvas,[.31,.31,.15],[x,y+.155,z]);
+    bag.ball(canvas,[.312,.13,.153],[x,y+.3,z]);
+    bag.box(trim,[.26,.14,.045],[x,y+.1,z+.09]);
+    bag.box(C.paper,[.092,.044,.002],[x+.046,y+.235,z+.077]);
+    bag.torus(trim,.101,.016,[x,y+.366,z],[Math.PI/2,0,0]);
+    const pair = new Kit(scene,'stranger');
+    for (const side of [-1,1]) {
+      bag.box(trim,[.034,.32,.03],[x+.103*side,y+.16,z-.08]);
+      bag.box(C.metal,[.028,.012,.006],[x+.103*side,y+.155,z+.114]);
+      const foot = pd.x+.445+side*.066;
+      pair.ball(C.clockRim,[.105,.081,.23],[foot,.05,pd.z+.31]);
+      pair.ball(C.shoe,[.075,.105,.097],[foot,.098,pd.z+.36]);
+      pair.box(C.clockRim,[.087,.023,.024],[foot,.105,pd.z+.317]);
+    }
+    this.schoolbag = bag.merge('room.satchel',vc);
+    this.shoes = pair.merge('room.stranger',vc);
+    this.schoolbag.isPickable = this.shoes.isPickable = false;
+    this.schoolbag.setEnabled(false);
+    this.shoes.setEnabled(false);
+    const surface = this.texturedPlane(scene, 'room.deskSurface', L.deskSurface.width, L.deskSurface.depth, wornDesk(scene), Color3.Black());
     surface.position.copyFrom(this.desk);
     surface.rotation.x = Math.PI / 2;
     surface.rotation.y = Math.PI;
@@ -474,7 +505,8 @@ export class Classroom {
     const empty = L.seat(L.emptyCol, L.emptyRow);
     const [fanX, fanZ] = FANS[1]!;
     this.anomalySpots = [
-      new Vector3(x1 + 0.45, 1.6, 0),
+      // 保持雨窗的观察方向，把脸放到纱帘和窗棂前，避免亮玻璃盖住眼睛。
+      Vector3.Lerp(this.eye, new Vector3(x1 + .45, 1.75, 0), .76),
       new Vector3(fanX, H - 0.75, fanZ),
       new Vector3(empty.x, 1.08, empty.z),
       new Vector3(-1.75, 2.02, z0 + 0.1),
@@ -518,16 +550,41 @@ export class Classroom {
     this.shadows.addShadowCaster(mesh, false);
   }
 
-  /**
-   * 开考时重画板书与规则墙。黑板写的是卷头那两行；规则墙的第六条只有在你死过之后才会出现。
-   */
+  private settleShoulders(): void {
+    for (const { body } of this.glancing) {
+      body.rotation.y = 0;
+      body.freezeWorldMatrix();
+    }
+  }
+
+  /** 开考时重画板书与规则墙。规则墙的第六条只有在你死过之后才会出现。 */
   refresh(title: string, header: string, hiddenRule: boolean): void {
     this.alarmTime = 0;
+    this.settleShoulders();
+    this.glancing.length = 0;
+    this.glanceAge = 0;
+    this.boardTitle = title;
+    this.boardHeader = header;
+    this.stare = 0;
+    this.setStory(0);
     drawBlackboard(this.boardTex, title, header);
     drawRules(this.rulesTex, this.table, hiddenRule);
   }
 
+  setStory(count: number): void {
+    if (count === this.story) return;
+    if ((count >= 4) !== (this.story >= 4)) {
+      drawBlackboard(this.boardTex, this.boardTitle, count >= 4 ? this.table.get('paper.header.year_fmt').replace('{0}', '2006') + '    0601' : this.boardHeader);
+    }
+    this.schoolbag.setEnabled(count >= 4);
+    this.failingTube.setEnabled(count < 5);
+    this.shoes.setEnabled(count === 5 || count === 8);
+    this.story = count;
+    this.storyAge = 0;
+  }
+
   update(dt: number, f: RoomFrame): void {
+    this.storyAge += dt;
     this.alarmTime = Math.max(0, this.alarmTime - dt);
     this.alarm.rotation.z = Math.sin(this.alarmTime * 71) * this.alarmTime * 0.07;
     this.alarm.position.y = this.desk.y + Math.abs(this.alarm.rotation.z) * 0.035;
@@ -551,8 +608,9 @@ export class Classroom {
     const dread = this.stare;
     const dip = Math.max(0, Math.sin(this.roomTime * .51) - .95) * 2.6;
     const voltage = 1 - dip * (.5+.5*Math.cos(this.roomTime*3.6));
-    this.atmosphere(dt,level,dread,this.fast,this.hallDark);
-    this.hemi.intensity = .05 + .49 * level * voltage;
+    this.atmosphere(dt,level,dread,this.fast,this.hallDark,f.rainCurtain,f.rainPrint);
+    this.corridor(dt, f.teacher, level * voltage, this.hallDark);
+    this.hemi.intensity = .05 + (this.story >= 5 ? .395 : .49) * level * voltage;
     this.hemi.diffuse.set(.48+.06*dread, .78-.15*dread, .77-.12*dread);
     this.sun.intensity = (this.fast ? .43 : 1.64) * level;
     this.tubeMat.emissiveColor.set(.46 * level * voltage, (.73-.18*dread)*level*voltage, (.65-.14*dread)*level*voltage);
@@ -560,20 +618,61 @@ export class Classroom {
     this.scene.fogColor.set(.044+.03*dread,.15-.04*dread,.149-.034*dread);
     this.scene.fogDensity = .101+.014*dread;
 
+    // 等镜头离开纸面，才从看得见的同学中挑一次。转动镜头不会让全班接力指路。
+    const spot = f.anomalySpot;
+    if (!spot) {
+      if (this.glancing.length && this.glanceAge < GLANCE_END) this.settleShoulders();
+      this.glancing.length = 0;
+      this.glanceAge = 0;
+    } else if (!this.glancing.length && !reading && camera) {
+      const forward = camera.getDirection(Vector3.Forward());
+      const visible = this.students.filter(s => camera.isInFrustum(s.head) &&
+        Vector3.Dot(forward, s.neck.subtract(f.eye).normalize()) > .65);
+      // 近处先抬下巴，另一名靠近异象的同学稍后跟着看。
+      const first = visible.sort((a, b) => Vector3.DistanceSquared(a.neck, f.eye) - Vector3.DistanceSquared(b.neck, f.eye)).shift();
+      const second = visible.sort((a, b) => Vector3.DistanceSquared(a.neck, spot) - Vector3.DistanceSquared(b.neck, spot))[0];
+      if (first) this.glancing.push(first);
+      if (second) this.glancing.push(second);
+      for (const s of this.glancing) {
+        s.body.unfreezeWorldMatrix();
+        s.body.setPivotPoint(s.head.position);
+      }
+    }
+    if (this.glancing.length && this.glanceAge < GLANCE_END) {
+      this.glanceAge += dt;
+      if (this.glanceAge >= GLANCE_END) this.settleShoulders();
+    }
+
     // Low-amplitude breathing needs much fewer updates than a deliberate turn.
     this.poseAge += dt;
-    const turning = Math.abs(f.stare - dread) > .01;
+    const turning = Math.abs(f.stare - dread) > .01 || (this.glanceAge > 0 && this.glanceAge < GLANCE_END);
     if (reading || (!turning && this.poseAge < 1 / (this.fast ? 12 : 24))) return;
     this.poseAge = 0;
     this.students.forEach((s, i) => {
-      const t = Math.max(0, Math.min(1, this.stare * 1.5 - (i % 6) * 0.08));
+      const front = Math.abs(s.neck.x - this.desk.x) < .3 && s.neck.z < this.desk.z && s.neck.z > this.desk.z - 1.7;
+      const stopped = this.story >= 8 || (this.story >= 7 && i % 2 === 0) || (this.story >= 3 && front);
+      const alreadyTurned = front && this.story > 3 || this.story > 7 && i % 2 === 0 || this.story > 8;
+      const turn = stopped && !spot ? alreadyTurned ? 1 : Math.min(1, this.storyAge * 1.1 - (i % 6) * .09) : 0;
+      const t = Math.max(0, turn, Math.min(1, this.stare * 1.5 - (i % 6) * 0.08));
       const eased = t * t * (3 - 2 * t);
       const target = wrapAngle(yawTo(s.neck.x, s.neck.z, f.eye.x, f.eye.z) - s.yaw);
-      const breath = Math.sin(this.roomTime*(1.45+i%4*.31)+2*i);
+      const breath = stopped ? 0 : Math.sin(this.roomTime*(1.45+i%4*.31)+2*i);
       s.glints.isVisible = eased > .74;
       s.head.rotation.y = target*eased + s.tilt*(1-eased);
       s.head.rotation.x = (.041*breath-.04+.5*s.tilt)*(1-eased) - .44*eased;
       s.head.rotation.z = s.tilt*(.6+eased) + .03*breath;
+      if (spot && this.glanceAge < GLANCE_END && this.glancing.includes(s)) {
+        const lead = this.glancing[0] === s;
+        const age = Math.max(0, this.glanceAge - (lead ? 0 : .18));
+        const u = Math.min(1, age / .32, (GLANCE_END - this.glanceAge) / .42);
+        const blend = u * u * (3 - 2 * u);
+        const yaw = wrapAngle(yawTo(s.neck.x, s.neck.z, spot.x, spot.z) - s.yaw);
+        const pitch = -Math.atan2(spot.y - s.neck.y, Math.hypot(spot.x - s.neck.x, spot.z - s.neck.z));
+        s.glints.isVisible = age > 0 && age < .54;
+        s.body.rotation.y = Math.max(-1, Math.min(1, yaw)) * (lead ? .19 : .1) * blend;
+        s.head.rotation.y += (Math.max(-1.48, Math.min(1.48, yaw)) - s.head.rotation.y) * blend;
+        s.head.rotation.x += (Math.max(-.94, pitch - .12) - s.head.rotation.x) * blend;
+      }
     });
   }
 }

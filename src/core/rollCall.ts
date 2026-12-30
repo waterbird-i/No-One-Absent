@@ -19,12 +19,16 @@ export class RollCall {
     if (!this.active && this.resolved < 3) this.quiet += dt;
   }
 
+  due(answered: number): boolean {
+    return this.resolved < 3 && (this.quiet >= (this.resolved ? 55 : 24) || answered >= 2 + this.resolved * 3);
+  }
+
   tick(dt: number, answered: number, holding: boolean): CallEvent {
     if (this.resolved >= 3) return null;
     if (!this.warning) {
       this.elapse(dt);
-      if (this.quiet < (this.resolved ? 55 : 24) && answered < 2 + this.resolved * 3) return null;
-      this.warning = new DefenseWindow('call', 8 - this.resolved * .65);
+      if (!this.due(answered)) return null;
+      this.warning = new DefenseWindow('call', 6.5 - this.resolved * .75);
       this.quiet = 0;
       return 'knock';
     }

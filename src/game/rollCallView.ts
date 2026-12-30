@@ -33,17 +33,20 @@ export class RollCallView {
   update(dt: number, call: RollCall, failed: boolean): void {
     if (failed) this.recoil = 0.48;
     this.recoil = Math.max(0, this.recoil - dt);
-    // Leave a genuine escape window. The ghost only approaches after the warning,
-    // and withdraws immediately when the player starts defending.
-    if (!this.recoil && (!call.active || call.elapsed < 3.2 || call.breath > 0)) return this.hide();
+    // 还能及时屏住气时才退开，避免在截止前给出错误的脱险信号。
+    const retreating = call.breath > 0 && call.warning?.canFinishBreath;
+    const delay = [2.6, 1.9, .15][call.resolved] ?? 0;
+    const withdrawal = retreating ? Math.min(1,call.breath * 5) : 0;
+    if (!this.recoil && (!call.active || call.elapsed < delay || withdrawal === 1 ||
+      (retreating && !this.visibleSeconds))) return this.hide();
     const t = call.elapsed;
     this.visibleSeconds += dt;
     const reveal = Math.min(1, this.visibleSeconds / .95);
     const p = this.recoil ? 1 : call.danger * reveal;
-    const distance = this.recoil ? 0.285 : 1.21 - 0.84 * Math.sqrt(p) + (1 - reveal) * 1.6;
+    const distance = this.recoil ? 0.285 : 1.21 - 0.84 * Math.sqrt(p) + (1 - reveal) * 1.6 + withdrawal * 2.8;
     const side = call.resolved % 2 ? -1 : 1;
     this.ghost.setEnabled(true);
-    this.ghost.position.set(side * 0.25 * (1 - p), 0.09 * (1 - p) + Math.sin(t * 3) * 0.01, distance);
+    this.ghost.position.set(side * 0.25 * (1 - p), withdrawal * 1.6 + 0.09 * (1 - p) + Math.sin(t * 3) * 0.01, distance);
     this.ghost.rotation.set(0.04, Math.PI + side * (1 - p) * 0.18,
       side * (0.19 + 0.17 * Math.sin(t * 2) + (Math.sin(t * 1.9) > 0.8 ? 0.28 : 0)));
   }

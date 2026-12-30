@@ -193,6 +193,21 @@ class Grip {
   }
 }
 
+/** 视野下沿的校服袖口。沿用握手机时的椭圆截面，只有翻边吃到屏光。 */
+export function litCuff(scene: Scene): Mesh {
+  const grip = new Grip();
+  grip.sweep([[27,-39,-11,31,30,.45],[14,-20,-6,29,28,.68],[9,-13,-4,28,26,.95],
+    [8,-11,-3,27,25,.72],[6,-8,-2,27,25,1.12],[4,-5,-1,26,24,1.35],[4,-5,-1,21,19,.6]], hex('#20363d'));
+  grip.sweep([[6,-8,-2,23,22,.42],[2,-3,-1,24,23,.66],[0,0,0,24,23,1],
+    [-.7,1,.3,23,22,1.1],[-.8,1.2,.4,19,18,.55]], hex('#a4e2d5'));
+  grip.sweep([[0,0,0,19,18,.25],[-2,3,1,19,18,.43],[-2,3,1,.01,.01,.18]], hex('#5b8381'));
+  const rim = grip.mesh(scene, 'phone.cuff');
+  const cloth = rim.material as StandardMaterial;
+  cloth.disableLighting = true;
+  cloth.emissiveColor.set(.9,.95,.98);
+  return rim;
+}
+
 export function hands(scene: Scene): Mesh {
   const grip = new Grip();
   for (const s of [-1,1]) {

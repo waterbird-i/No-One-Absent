@@ -100,7 +100,7 @@ html, body {
   border-color: #999;
 }
 
-/* 准星：只在看着卷子时露出来 */
+/* 低头时，准星用于点按卷面和手机。 */
 #reticle {
   position: fixed;
   left: 50%;
@@ -131,21 +131,4 @@ html, body {
   background: rgba(0, 0, 0, 0.45);
   opacity: 0;
   pointer-events: none;
-}
-
-/* 掏着手机时的光标：鼠标移它，左键按它下面的键 */
-#phone-cursor {
-  position: fixed;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  border: 2px solid rgba(255, 236, 170, 0.95);
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
-  pointer-events: none;
-  display: none;
-}
-
-#phone-cursor.hot {
-  background: rgba(255, 220, 120, 0.45);
 }

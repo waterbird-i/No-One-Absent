@@ -7,14 +7,12 @@ const DEG = Math.PI / 180;
 const FACING_BOARD = Math.PI;
 /** 开局的视线落点：课桌卷子中心（几何上约 51° 俯角）。 */
 const START_PITCH = 55 * DEG;
-/** 掏手机：低头看腿上（桌肚下面）。 */
-const PHONE_PITCH = 60 * DEG;
 /** 抬头能抬到吊扇、低头能低到桌沿 —— 异象有一处就在吊扇上，抬不到位就瞪不走它。 */
 const PITCH_MIN = -70 * DEG;
 const PITCH_MAX = 80 * DEG;
 const YAW_RANGE = 165 * DEG;
 const BASE_FOV = 70 * DEG;
-/** 掏出手机时视野收窄，手机占满画面：屏幕上的字才看得清，周围的教室也就看不见了。 */
+/** 低头读短信时略微收窄视野。 */
 const PHONE_FOV = 46 * DEG;
 
 interface Pose { yaw: number; pitch: number }
@@ -31,7 +29,7 @@ export interface Threat {
  *
  * 视线永远跟着鼠标：抬头看教室、低头看卷子，玩家不需要按任何键去「切换状态」——
  * 状态由 lookGaze.ts 从俯仰角读出来（卷子 = 低头，环视 = 抬头，手机 = 空格）。
- * 掏手机时低头看腿，鼠标改去移动手机上的光标；被抓时镜头被强行扭到她脸上。
+ * 开合手机保留视线，只有被抓的演出才会接管镜头。
  */
 export class PlayerView {
   readonly camera: UniversalCamera;
@@ -41,6 +39,8 @@ export class PlayerView {
   private forced: Vector3 | null = null;
   private phoneOut = false;
   private phoneZoom = 0;
+  practiceTarget: Vector3 | null = null;
+  private windowZoom = 0;
   private vignette = 0;
   private shakeAmount = 0;
   private fovKick = 0;
@@ -83,10 +83,16 @@ export class PlayerView {
 
   /** 玩家想看的俯仰角（度，正 = 低头）。视线状态就是从这里读出来的。 */
   get pitchDeg(): number { return this.look.pitch / DEG; }
+  get deskTurn(): 'left' | 'right' | null {
+    const offset = wrapAngle(this.look.yaw - FACING_BOARD);
+    if (Math.abs(offset) < 45 * DEG) return null;
+    return offset > 0 ? 'left' : 'right';
+  }
+  get facingDesk(): boolean { return this.deskTurn === null; }
 
   /** 鼠标增量（Pointer Lock 下的 movementX / movementY）。 */
   addLook(dx: number, dy: number): void {
-    if (this.forced || this.phoneOut) return;
+    if (this.forced) return;
     this.look.yaw += dx * 0.0022;
     this.look.pitch = clamp(this.look.pitch + dy * 0.0022, PITCH_MIN, PITCH_MAX);
     this.look.yaw = clamp(this.look.yaw, FACING_BOARD - YAW_RANGE, FACING_BOARD + YAW_RANGE);
@@ -106,11 +112,17 @@ export class PlayerView {
     return Vector3.Dot(this.forward(), to) >= Math.cos(toleranceDeg * DEG);
   }
 
-  /** 掏出手机 = 低头看腿；收起 = 回到卷子上（不会一收起就变成抬头张望）。 */
+  directionTo(point: Vector3): 'left' | 'right' | 'up' | 'down' {
+    const d = point.subtract(this.camera.position);
+    // 转头有左右限位，不能提示玩家绕过背后去找窗户。
+    const yaw = wrapAngle(Math.atan2(d.x, d.z) - FACING_BOARD) - (this.look.yaw - FACING_BOARD);
+    const pitch = Math.atan2(-d.y, Math.hypot(d.x, d.z)) - this.look.pitch;
+    if (Math.abs(pitch) > Math.abs(yaw)) return pitch > 0 ? 'down' : 'up';
+    return yaw > 0 ? 'right' : 'left';
+  }
+
   setPhoneOut(out: boolean): void {
-    if (out === this.phoneOut) return;
     this.phoneOut = out;
-    this.look = out ? { yaw: FACING_BOARD, pitch: PHONE_PITCH } : { yaw: FACING_BOARD, pitch: START_PITCH };
   }
 
   /** 被抓的那一下：镜头被扭到 target 上，松开以前鼠标不管用。 */
@@ -122,6 +134,8 @@ export class PlayerView {
   /** 回到低头看卷子的姿势。 */
   resetToPaper(): void {
     this.look = { yaw: FACING_BOARD, pitch: START_PITCH };
+    this.practiceTarget = null;
+    this.windowZoom = 0;
   }
 
   /** 一次冲击：抖动、推近（FOV 变窄）、色散。 */
@@ -158,9 +172,14 @@ export class PlayerView {
       Math.sin(this.time * 37) * s * 0.6,
     );
     this.phoneZoom += ((this.phoneOut ? 1 : 0) - this.phoneZoom) * (1 - Math.exp(-dt * 7));
-    const read = clamp((this.base.pitch / DEG - 24) / 22, 0, 1);
-    const normal = BASE_FOV - read * 20 * DEG;
-    this.camera.fov = (normal + (PHONE_FOV - normal) * this.phoneZoom) * (1 - 0.22 * this.fovKick);
+    const read = clamp((this.base.pitch / DEG - 24) / 22, 0, 1)
+      * clamp(2 - Math.abs(wrapAngle(this.base.yaw - FACING_BOARD)) / (30 * DEG), 0, 1);
+    const closeFov = 50 * DEG + (PHONE_FOV - 50 * DEG) * this.phoneZoom;
+    // 演练时看向窗中央才拉近，转开就退回。视角方向仍完全由玩家控制。
+    const focused = this.practiceTarget !== null && this.isAimingAt(this.practiceTarget, this.windowZoom > .5 ? 18 : 14);
+    this.windowZoom += (Number(focused) - this.windowZoom) * (1 - Math.exp(-dt * 6));
+    const wideFov = BASE_FOV - 22 * DEG * this.windowZoom;
+    this.camera.fov = (wideFov + (closeFov - wideFov) * read) * (1 - 0.22 * this.fovKick);
 
     // 被看着的压力：边缘由外向内收拢；她越起疑越紧；她暴怒时发红。
     let want = gaze.state === GazeState.LookingAround ? 2.2 : gaze.state === GazeState.Phone ? 3.5 : 1.2;

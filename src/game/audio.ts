@@ -16,6 +16,8 @@ export interface AudioFrame {
   lights: number;
   /** 0..1：老师暴怒时的低频底噪。 */
   rage: number;
+  story: number;
+  warning: boolean;
 }
 
 const DTMF: Record<string, [number, number]> = {
@@ -43,14 +45,27 @@ export class AudioDirector {
   private ambience!: GainNode;
   private reverb!: ConvolverNode;
   private noiseBuffer!: AudioBuffer;
+  private roomGain!: GainNode;
+  private rain!: GainNode;
+  private scratchIn = 0;
   private hum!: GainNode;
   private cicadas!: GainNode;
   private drone!: GainNode;
   private beatIn = 0;
   private breathIn = 0;
   private breathPhase = 0;
+  private breathBus!: GainNode;
+  private breathHoldUntil = 0;
   private duckUntil = 0;
   private voice: SpeechSynthesisVoice | null = null;
+  private paused = false;
+  private readonly speechQueue: { text: string; at: number; reply: boolean }[] = [];
+  private speaking: SpeechSynthesisUtterance | null = null;
+
+  get broadcastCaption(): string | undefined {
+    const cue = this.speechQueue[0];
+    return cue?.reply ? undefined : cue?.text;
+  }
 
   get ready(): boolean {
     return this.ctx !== null;
@@ -76,6 +91,8 @@ export class AudioDirector {
     this.sfx.connect(this.master);
     this.ambience = ctx.createGain();
     this.ambience.connect(this.master);
+    this.breathBus = ctx.createGain();
+    this.breathBus.connect(this.master);
 
     this.noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const data = this.noiseBuffer.getChannelData(0);
@@ -104,10 +121,47 @@ export class AudioDirector {
   }
 
   setPaused(paused: boolean): void {
+    this.paused = paused;
     if (!this.ctx) return;
-    if (paused) void this.ctx.suspend();
+    if (paused) {
+      void this.ctx.suspend();
+      // 已经开口的一句仍在队首，恢复后从这句重播。未到时的广播随音频时钟一起停。
+      this.cancelVoice();
+    }
     else void this.ctx.resume();
-    if (paused && typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  }
+
+  private cancelVoice(): void {
+    if (!this.speaking) return;
+    this.speaking = null;
+    speechSynthesis.cancel();
+    this.ambience.gain.setTargetAtTime(1, this.now, .2);
+  }
+
+  clearSpeech(): void {
+    this.speechQueue.length = 0;
+    this.cancelVoice();
+  }
+
+  private playSpeech(): void {
+    const cue = this.speechQueue[0];
+    if (this.paused || this.speaking || !cue || this.now < cue.at) return;
+    const u = new SpeechSynthesisUtterance(cue.text);
+    this.speaking = u;
+    u.lang = 'zh-CN';
+    if (this.voice) u.voice = this.voice;
+    u.rate = cue.reply ? .85 : .92;
+    u.pitch = cue.reply ? 1.08 : .85;
+    u.volume = cue.reply ? .76 : .9;
+    if (!cue.reply) this.ambience.gain.setTargetAtTime(.4, this.now, .2);
+    u.onend = u.onerror = () => {
+      // 取消回调可能晚于恢复，不能取走重新播放的同一句。
+      if (this.speaking !== u) return;
+      this.speaking = null;
+      this.speechQueue.shift();
+      if (!cue.reply) this.ambience.gain.setTargetAtTime(1, this.now, .5);
+    };
+    speechSynthesis.speak(u);
   }
 
   // ───────────── 常驻的声音 ─────────────
@@ -130,7 +184,11 @@ export class AudioDirector {
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 500;
-    const roomGain = ctx.createGain();
+    this.rain = ctx.createGain();
+    this.rain.gain.value = 0;
+    this.loopNoise(ctx).connect(this.filter('bandpass',2500,.62,this.rain));
+    this.rain.connect(this.panner(ctx, 4, 1.7, 1)).connect(this.ambience);
+    const roomGain = this.roomGain = ctx.createGain();
     roomGain.gain.value = 0.05;
     room.connect(lp).connect(roomGain).connect(this.ambience);
     // 窗外的蝉：窄带噪声 + 30 Hz 的颤音 + 慢慢起伏，从 +X 那边的窗进来。
@@ -178,6 +236,7 @@ export class AudioDirector {
   update(dt: number, f: AudioFrame): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    this.playSpeech();
     const t = ctx.currentTime;
     const l = ctx.listener;
     const [lx, ly, lz] = toAudio(f.listener);
@@ -197,7 +256,19 @@ export class AudioDirector {
       l.setPosition(lx, ly, lz);
       l.setOrientation(fx, fy, fz, ux, uy, uz);
     }
-    const ducked = t < this.duckUntil;
+    const ducked = t < this.duckUntil || f.story >= 9;
+    this.roomGain.gain.setTargetAtTime(ducked ? 0 : .05, t, .1);
+    this.rain.gain.setTargetAtTime(ducked || f.warning ? 0 : f.story >= 6 ? .042 : .012,t,.16);
+    this.scratchIn -= dt;
+    if (!ducked && !f.warning && f.story >= 0 && f.story < 7 && this.scratchIn <= 0) {
+      this.scratchIn = .35 + Math.random() * .65 + (f.story >= 3 ? 1.6 : 0);
+      const x = f.listener.x + (Math.random() < .5 ? -1.5 : 1.5);
+      const dest = this.at(x,.78,f.listener.z - Math.random());
+      for (const offset of [0,.073,.19]) {
+        const gain = this.envGain(dest,t+offset,.009,.049,.05);
+        this.noise(t+offset,.066,this.filter('bandpass',3900+Math.random()*950,1.4,gain));
+      }
+    }
     this.hum.gain.setTargetAtTime(ducked ? 0 : 0.012 * f.lights, t, 0.05);
     this.cicadas.gain.setTargetAtTime(ducked || f.anomaly ? 0 : 0.05, t, f.anomaly ? 0.05 : 0.8);
     this.drone.gain.setTargetAtTime(ducked ? 0 : 0.05 * f.rage, t, 0.2);
@@ -267,7 +338,7 @@ export class AudioDirector {
     const src = this.ctx!.createBufferSource();
     src.buffer = this.noiseBuffer;
     src.connect(dest);
-    src.start(t0, Math.random() * 1.5, dur + 0.05);
+    src.start(t0, Math.random() * Math.max(0, Math.min(1.5, this.noiseBuffer.duration - dur - .05)), dur + .05);
     return src;
   }
 
@@ -290,7 +361,7 @@ export class AudioDirector {
 
   // ───────────── 老师 ─────────────
 
-  /** 高跟鞋：一声脆的「嗒」；在讲台（木头）上多一层空心的「咚」。 */
+  /** 点名时从桌面传来的三次敲击。 */
   knock(x: number, z: number, level = 1): void {
     if (!this.live) return;
     const dest = this.at(x, 0.77, z);
@@ -310,6 +381,70 @@ export class AudioDirector {
     if (onPlatform) this.tone('triangle', 150, t, 0.16, this.envGain(dest, t, 0.004, 0.3 * loud, 0.15), 110);
   }
 
+  /** 瓷砖走廊的鞋跟有两次变闷的反射，隔着内窗听不见室内那层木地板声。 */
+  hallStep(x: number, z: number): void {
+    if (!this.live) return;
+    const dest = this.at(x, .08, z);
+    for (const [delay, level, hz] of [[0, .63, 2250], [.079, .27, 1460], [.166, .14, 1050]]) {
+      const t = this.now + delay;
+      this.noise(t, .074, this.filter('bandpass', hz, 1.7, this.envGain(dest, t, .002, level, .073)));
+      this.tone('sine', 308, t, .115, this.envGain(dest, t, .003, level * .54, .106), 144);
+    }
+  }
+
+  sleeve(x: number, z: number): void {
+    if (!this.live) return;
+    this.softenBreath();
+    const t = this.now, dest = this.at(x, 1.23, z);
+    const cloth = this.filter('bandpass', 950, .84, this.envGain(dest, t, .085, .23, .38));
+    cloth.frequency.setValueAtTime(950, t);
+    cloth.frequency.exponentialRampToValueAtTime(3250, t + .29);
+    this.noise(t, .44, cloth);
+    this.noise(t, .13, this.filter('bandpass', 710, 2.2, this.envGain(this.at(x, .05, z), t, .02, .32, .11)));
+  }
+
+  closeRegister(x: number, z: number): void {
+    if (!this.live) return;
+    this.softenBreath();
+    const t = this.now, dest = this.at(x, 1.08, z);
+    this.noise(t, .13, this.filter('bandpass', 1850, .78, this.envGain(dest, t, .044, .25, .09)));
+    this.noise(t + .074, .07, this.filter('lowpass', 2700, .85, this.envGain(dest, t + .074, .002, .49, .062)));
+    this.tone('sine', 225, t + .074, .13, this.envGain(dest, t + .074, .004, .31, .125), 84);
+  }
+
+  windowFrame(x: number, z: number): void {
+    if (!this.live) return;
+    this.softenBreath();
+    const t = this.now, dest = this.at(x, 1.32, z);
+    const scrape = this.filter('bandpass', 2450, 4.8, this.envGain(dest, t, .022, .42, .37));
+    scrape.frequency.setValueAtTime(2450, t);
+    scrape.frequency.exponentialRampToValueAtTime(1250, t + .33);
+    this.noise(t, .37, scrape);
+    for (const hz of [1160, 3140]) this.tone('sine', hz, t, .29, this.envGain(dest, t, .003, .095, .28), hz * .983);
+  }
+
+  doorLatch(x: number, z: number): void {
+    if (!this.live) return;
+    const dest = this.at(x, 1.02, z);
+    for (const delay of [0, .116]) {
+      const t = this.now + delay;
+      this.noise(t, .063, this.filter('highpass', 1690, .85, this.envGain(dest, t, .001, .42, .06)));
+      this.tone('triangle', delay ? 370 : 570, t, .094, this.envGain(dest, t, .002, .2, .085), 212);
+    }
+  }
+
+  /** 雨窗上只有一道湿的拖痕，与点名的三下敲击区分。 */
+  rainGlass(x: number, z: number): void {
+    if (!this.live) return;
+    this.softenBreath(.65);
+    const dest = this.at(x, 1.56, z), t = this.now;
+    const rub = this.filter('bandpass', 1370, 6, this.envGain(dest, t, .078, .29, .58));
+    rub.frequency.setValueAtTime(1370, t);
+    rub.frequency.exponentialRampToValueAtTime(475, t + .62);
+    this.noise(t, .66, rub);
+    this.tone('sine', 718, t, .51, this.envGain(dest, t, .032, .087, .49), 311);
+  }
+
   /** A small metal latch bounces twice on the terrazzo outside the door. */
   droppedLatch(): void {
     if (!this.live) return;
@@ -326,6 +461,7 @@ export class AudioDirector {
 
   /** Two short return-ring bursts heard through the classroom speaker. */
   callBack(): void {
+    this.clearSpeech();
     if (!this.live) return;
     const dest = this.at(2.9, 2.7, -4.4);
     for (const offset of [0, .68]) {
@@ -339,15 +475,9 @@ export class AudioDirector {
   }
 
   reply(text: string): void {
-    if (!this.live || !this.voice || typeof speechSynthesis === 'undefined') return;
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = this.voice;
-    u.lang = 'zh-CN';
-    u.pitch = 1.08;
-    u.rate = .85;
-    u.volume = .76;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
+    if (!this.live || !this.voice || typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return;
+    this.speechQueue.push({text, at: this.now, reply: true});
+    this.playSpeech();
   }
 
   pageTurn(x: number, z: number): void {
@@ -404,11 +534,19 @@ export class AudioDirector {
     }
   }
 
-  vibrate(): void {
+  behind(eye: Vector3): void {
+    if (!this.live) return;
+    const gain = this.envGain(this.at(eye.x-.12,eye.y,eye.z+.35),this.now,.34,.16,.81);
+    const air = this.filter('bandpass',735,1.2,gain);
+    air.frequency.exponentialRampToValueAtTime(340,this.now+1);
+    this.noise(this.now,1.17,air);
+  }
+
+  vibrate(soft = false): void {
     if (!this.ctx) return;
     const t = this.now;
     const out = this.filter('lowpass', 400, 1, this.sfx);
-    for (let i = 0; i < 3; i++) this.tone('square', 150, t + i * 0.45, 0.3, this.envGain(out, t + i * 0.45, 0.02, 0.035, 0.28));
+    this.tone('square', 150, t, .17, this.envGain(out, t, .016, soft ? .012 : .035, .15));
   }
 
   searchDone(audible: boolean): void {
@@ -431,6 +569,17 @@ export class AudioDirector {
     this.tone('sine', open ? 520 : 380, t, 0.04, this.envGain(this.sfx, t, 0.001, 0.05, 0.04));
   }
 
+  /** 外壳先撞到桌面，然后锁扣咬合。给这两下留出黑场开头的时间。 */
+  forcedClose(): void {
+    if (!this.live) return;
+    this.softenBreath();
+    const t = this.now, latch = t + .059;
+    this.noise(t, .05, this.filter('bandpass', 1070, 1.3, this.envGain(this.sfx, t, .002, .28, .047)));
+    this.tone('sine', 184, t, .079, this.envGain(this.sfx, t, .002, .29, .07), 68);
+    this.noise(latch, .035, this.filter('bandpass', 3650, 2, this.envGain(this.sfx, latch, .001, .41, .032)));
+    this.tone('triangle', 1280, latch, .031, this.envGain(this.sfx, latch, .001, .09, .028), 650);
+  }
+
   pen(): void {
     if (!this.live) return;
     const t = this.now;
@@ -445,7 +594,7 @@ export class AudioDirector {
   /** 闪现前的那一下：灯管断电的「嗞」+ 一阵风。 */
   whoosh(): void {
     if (!this.ctx) return;
-    const t = this.now;
+    const t = this.now + .095;
     this.tone('sawtooth', 100, t, 0.12, this.envGain(this.master, t, 0.002, 0.08, 0.1));
     const f = this.filter('bandpass', 300, 1.2, this.envGain(this.master, t, 0.12, 0.5, 0.18));
     f.frequency.setValueAtTime(250, t);
@@ -498,7 +647,10 @@ export class AudioDirector {
   silence(seconds: number): void {
     if (!this.ctx) return;
     this.duckUntil = this.now + seconds;
-    if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+    for (const node of [this.drone,this.roomGain,this.rain,this.hum,this.cicadas]) {
+      node.gain.setTargetAtTime(0,this.now,.035);
+    }
+    this.clearSpeech();
   }
 
   heartbeat(volume: number): void {
@@ -509,13 +661,32 @@ export class AudioDirector {
     }
   }
 
+  /** 只让呼吸退后约 6 dB，连续的收步声共用一次压低与恢复。 */
+  private softenBreath(hold = .35): void {
+    const gain = this.breathBus.gain, t = this.now;
+    if (t < this.breathHoldUntil) {
+      gain.cancelScheduledValues(this.breathHoldUntil);
+    } else {
+      if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(t);
+      else {
+        const current = gain.value;
+        gain.cancelScheduledValues(t);
+        gain.setValueAtTime(current, t);
+      }
+      gain.linearRampToValueAtTime(.5, t + .04);
+    }
+    this.breathHoldUntil = Math.max(this.breathHoldUntil, t + .04 + hold);
+    gain.setValueAtTime(.5, this.breathHoldUntil);
+    gain.linearRampToValueAtTime(1, this.breathHoldUntil + .3);
+  }
+
   private breathe(inhale: boolean, seconds: number, volume: number): void {
     const t = this.now;
     const g = this.ctx!.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(volume, t + seconds * (inhale ? 0.6 : 0.25));
     g.gain.linearRampToValueAtTime(0.0001, t + seconds * 0.95);
-    g.connect(this.master);
+    g.connect(this.breathBus);
     this.noise(t, seconds, this.filter('bandpass', inhale ? 1400 : 900, 0.9, g));
   }
 
@@ -531,16 +702,8 @@ export class AudioDirector {
       this.tone('sine', f, t + dt, 1.1, g);
       this.tone('sine', f * 2, t + dt, 0.6, this.envGain(out, t + dt, 0.01, 0.08, 0.5));
     }
-    if (typeof speechSynthesis === 'undefined' || text.length === 0) return;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'zh-CN';
-    if (this.voice) u.voice = this.voice;
-    u.rate = 0.92;
-    u.pitch = 0.85;
-    u.volume = 0.9;
-    this.ambience.gain.setTargetAtTime(0.4, t, 0.2);
-    u.onend = () => this.ambience.gain.setTargetAtTime(1, this.now, 0.5);
-    window.setTimeout(() => speechSynthesis.speak(u), 1200);
+    if (typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined' || !text) return;
+    this.speechQueue.push({text, at: t + 1.2, reply: false});
   }
 }
 

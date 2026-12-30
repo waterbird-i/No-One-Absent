@@ -1,5 +1,6 @@
 export type ThreatKind = 'teacher' | 'call' | 'anomaly' | 'listening' | 'glare';
 export const DEFENSE_HOLD_SECONDS = 1.8;
+const EPSILON = 1e-8;
 
 // Keep deadlines, the HUD, and the practice drill on the same real-time clock.
 export class DefenseWindow {
@@ -10,6 +11,7 @@ export class DefenseWindow {
 
   get remaining(): number { return Math.max(0, this.duration - this.elapsed); }
   get progress(): number { return Math.min(1, this.held / DEFENSE_HOLD_SECONDS); }
+  get canFinishBreath(): boolean { return this.held + this.remaining + EPSILON >= DEFENSE_HOLD_SECONDS; }
 
   release(): void { this.held = 0; }
 
@@ -18,8 +20,8 @@ export class DefenseWindow {
     const step = Math.max(0, Math.min(this.remaining, dt));
     this.elapsed += step;
     this.held = holding ? this.held + step : 0;
-    if (this.held + 1e-8 >= DEFENSE_HOLD_SECONDS) return 'safe';
-    if (this.remaining <= 1e-8) return 'marked';
+    if (this.held + EPSILON >= DEFENSE_HOLD_SECONDS) return 'safe';
+    if (this.remaining <= EPSILON) return 'marked';
     return null;
   }
 }

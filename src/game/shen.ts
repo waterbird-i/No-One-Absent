@@ -1,4 +1,4 @@
-import { type Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, VertexData, type Scene, type Skeleton, type TransformNode } from '../babylon';
+import { type Color3, DynamicTexture, ImportMeshAsync, VertexBuffer, Mesh, MeshBuilder, StandardMaterial, VertexData, type Scene, type Skeleton, type TransformNode } from '../babylon';
 import { hex, Kit, vertexColorMaterial } from './lowpoly';
 import { shadeHair } from './shenMaterials';
 
@@ -227,20 +227,13 @@ export function dressShen(root:TransformNode,sk:Skeleton) {
       const ripple=Math.sin(y*148+3.2*h+1.7*cross)+.44*Math.sin(y*195-3*cross+sign);
     const r=.0015*Math.sin(6*a+4*y)+.003*crease*ripple;
       const elbow=sign<0?8:10;
-      const skin:Skin=j<=28?[1,elbow,sat((j-10)/18)]:[elbow,11,sat((j-28)/27)];
+      const skin:Skin=j<=28?[1,elbow,sat((j-10)/18)]:[elbow,sign<0?17:11,sat((j-28)/27)];
       const edge=j===53 || j===59;
       const color=(edge?cord:ink).scale(1+.17*crease*ripple+.14*cross*sign-.36*sat((j-60)/5));
       return [sign*x!+(rx+r)*cross,y+.014*h*forearm,z+(rz+r)*h,color,skin];
     });
   }
-  const silk=vertexColorMaterial(scene,'shen.dress');
-  silk.diffuseTexture=damask(scene);
-  // StandardMaterial replaces the highlight colour if it samples a
-  // specular texture. Keep the bright warp threads in the albedo only.
-  silk.emissiveColor=hex('#1d2226');
-  silk.specularColor=hex('#1e2423');
-  silk.specularPower=25;
-  const gown=coat.finish(root,sk,silk);
+  const gown=coat.finish(root,sk,dressMaterial(scene));
   const neck=new Tailor();
   const ash=hex('#9c9992');
   neck.strip(48,10,(u,v)=>{
@@ -251,6 +244,17 @@ export function dressShen(root:TransformNode,sk:Skeleton) {
   });
   neck.finish(root,sk,vertexColorMaterial(scene,'shen.neck'));
   return [gown,...longHair(root,sk)];
+}
+
+function dressMaterial(scene: Scene) {
+  const silk=vertexColorMaterial(scene,'shen.dress');
+  silk.diffuseTexture=damask(scene);
+  // StandardMaterial replaces the highlight colour if it samples a
+  // specular texture. Keep the bright warp threads in the albedo only.
+  silk.emissiveColor=hex('#1d2226');
+  silk.specularColor=hex('#1e2423');
+  silk.specularPower=25;
+  return silk;
 }
 
 // Each lane contains a different family of locks. Individual strands
@@ -434,13 +438,20 @@ function longHair(root:TransformNode,sk:Skeleton) {
     const a=-.96-.42*(i+rand(i))/16;
     lock(440+i,a,.089+.078*rand(66+i),.51+.31*rand(i+4),'temple');
   }
+  const [cap,outer]=hairMaterials(scene);
+  const underlayer=base.finish(root,sk,cap);
+  const fibres=veil.finish(root,sk,outer);
+  fibres.hasVertexAlpha=true;
+  return [underlayer,fibres];
+}
+
+function hairMaterials(scene: Scene) {
   const cap=vertexColorMaterial(scene,'shen.hair');
   cap.diffuseTexture=filamentMap(scene,true);
   cap.specularPower=34;
   cap.specularColor=hex('#131c20');
   cap.emissiveColor=hex('#192429');
   shadeHair(cap);
-  const underlayer=base.finish(root,sk,cap);
   const outer=vertexColorMaterial(scene,'shen.filaments');
   outer.diffuseTexture=filamentMap(scene,false);
   outer.useAlphaFromDiffuseTexture=true;
@@ -449,9 +460,7 @@ function longHair(root:TransformNode,sk:Skeleton) {
   outer.specularPower=39;
   outer.emissiveColor=hex('#151b20');
   shadeHair(outer);
-  const fibres=veil.finish(root,sk,outer);
-  fibres.hasVertexAlpha=true;
-  return [underlayer,fibres];
+  return [cap,outer] as const;
 }
 
 function leather(scene:Scene,grip:TransformNode,title:string) {
@@ -511,7 +520,7 @@ function leather(scene:Scene,grip:TransformNode,title:string) {
 
 // The wrist and thumb saddle sit outside the spine. The fingers rest
 // against the front cover, and the thumbs bend around to the page block.
-function hands(scene:Scene, grip:TransformNode) {
+export function registerHand(scene:Scene, grip:TransformNode, s: -1 | 1) {
   const palms=new Tailor();
   const skin=hex('#aca79b'), nail=hex('#91857e');
   const profile=fitRings([
@@ -527,7 +536,7 @@ function hands(scene:Scene, grip:TransformNode) {
     [-.033,.011,.009,-.029,.106],[-.044,.009,.008,-.027,.093],
     [-.05,.0005,.0005,-.026,.09],
   ],3);
-  for(const s of [-1,1]){
+  {
     const offset=s>0 ? -.004 : .003;
     palms.strip(36,profile.length-1,(u,v,j)=>{
       const [y,rx,rz,z,x]=profile[j],a=u*turn,front=Math.max(0,Math.cos(a));
@@ -561,7 +570,23 @@ function hands(scene:Scene, grip:TransformNode) {
   mat.emissiveColor=hex('#393c3e');
   mat.specularColor=hex('#151617');
   mat.specularPower=40;
-  palms.finish(grip,null,mat);
+  const hand=palms.finish(grip,null,mat);
+  if (s < 0) {
+    hand.name='shen.windowHand';
+    registerRing(scene,grip);
+  }
+}
+
+function registerRing(scene:Scene, grip:TransformNode, gameModel=false) {
+  const ring = MeshBuilder.CreateTorus('shen.ring', { diameter:.017, thickness:.003, tessellation:16 }, scene);
+  ring.parent=grip;
+  if(gameModel)ring.position.set(-.063,-.075,.04);
+  else ring.position.set(-.101,-.069,.034);
+  ring.rotation.z=.18;
+  const metal=vertexColorMaterial(scene,'shen.ring');
+  metal.diffuseColor=hex('#b89157');
+  ring.material=metal;
+  ring.isPickable=false;
 }
 
 export function makeRegister(scene:Scene, grip:TransformNode, title:string) {
@@ -599,7 +624,10 @@ export function makeRegister(scene:Scene, grip:TransformNode, title:string) {
   cover.parent=grip;
   cover.isPickable=false;
   leather(scene,grip,title);
-  hands(scene,grip);
+}
+
+export function legacyClasps(scene: Scene) {
+  const k=new Kit(scene,'binding');
   // Double braided loops and a raised knot follow the garment closure.
   // These fasteners are in upper-spine space, unlike the skinned body.
   const thread=hex('#3e413d'),rim=hex('#66685c');
@@ -621,4 +649,97 @@ export function makeRegister(scene:Scene, grip:TransformNode, title:string) {
   const clasps=k.merge('shen.knots',vertexColorMaterial(scene,'shen.clasps'));
   clasps.isPickable=false;
   return clasps;
+}
+
+// GLB 在游戏骨架的静止空间中导出。关节序号由导出器分配，不能直接用作巡考骨骼下标。
+export async function loadShen(root:TransformNode, skeleton:Skeleton, grip:TransformNode, wrist:TransformNode) {
+  const scene=root.getScene();
+  const model=await ImportMeshAsync(import.meta.env.BASE_URL+'shen-game.glb',scene).catch(error=>{
+    console.warn('Shen GLB unavailable',error);
+    return null;
+  });
+  if(!model)return null;
+  const part=(name:string)=>{
+    const mesh=model.meshes.find(m=>m.name==='shen.'+name && m.getTotalVertices()) as Mesh | undefined;
+    if(!mesh)throw new Error('Missing Shen mesh: '+name);
+    return mesh;
+  };
+  const [dress,trim,neck,hair,veil,head,left,right]=
+    ['dress','trim','neck','hair','filaments','portrait','windowHand','hands'].map(part);
+  const remap:number[]=[];
+  for(const joint of dress.skeleton!.bones){
+    if(joint.getIndex()<0)continue;
+    const target=skeleton.bones.findIndex(b=>b.name===joint.name);
+    if(target<0)throw new Error('Unknown Shen joint: '+joint.name);
+    remap[joint.getIndex()]=target;
+  }
+  const [cap,outer]=hairMaterials(scene);
+  const silk=dressMaterial(scene);
+  silk.diffuseColor=hex('#33383c');
+  const fabric=silk.diffuseTexture as DynamicTexture;
+  fabric.uScale=.21;
+  fabric.vScale=.15;
+  silk.specularColor=hex('#101716');
+  const cord=vertexColorMaterial(scene,'shen.cord');
+  cord.diffuseColor=hex('#383c3d');
+  const skin=vertexColorMaterial(scene,'shen.hands');
+  skin.diffuseColor=hex('#8e827c');
+  skin.emissiveColor=hex('#202323');
+  const collar=vertexColorMaterial(scene,'shen.neck');
+  collar.diffuseColor=hex('#4d4641');
+  const imported=dress.material;
+  for(const mesh of [dress,trim,neck,hair,veil,head,left,right]){
+    mesh.parent=root;
+    mesh.isPickable=false;
+    mesh.receiveShadows=true;
+    mesh.rotationQuaternion=null;
+    mesh.skeleton=null;
+    const uv=mesh.getVerticesData(VertexBuffer.UVKind)!;
+    for(let i=1;i<uv.length;i+=2)uv[i]=1-uv[i];
+    mesh.setVerticesData(VertexBuffer.UVKind,uv);
+    if(mesh===left || mesh===right || mesh===head){
+      // 手和脸由已有的腕骨、头骨节点驱动，包围盒也随节点移动，供视线检测使用。
+      const joint=mesh===head?'head':mesh===left?'windowHand':'grip';
+      const origin=skeleton.bones.find(b=>b.name===joint)!.getAbsoluteInverseBindMatrix();
+      mesh.bakeTransformIntoVertices(origin);
+      if(mesh===head){
+        // 面部已回到头骨局部空间，微笑形态键也要应用相同的静止位移。
+        const smile=head.morphTargetManager!.getTargetByName('Smile')!;
+        const points=smile.getPositions()!;
+        for(let i=0;i<points.length;i+=3){
+          points[i]+=origin.m[12];points[i+1]+=origin.m[13];points[i+2]+=origin.m[14];
+        }
+      }else{
+        mesh.parent=mesh===left?wrist:grip;
+        mesh.material=skin;
+      }
+      continue;
+    }
+    const joints=mesh.getVerticesData(VertexBuffer.MatricesIndicesKind)!;
+    for(let i=0;i<joints.length;i++)joints[i]=remap[joints[i]];
+    mesh.setVerticesData(VertexBuffer.MatricesIndicesKind,joints,false,4);
+    mesh.skeleton=skeleton;
+    const mat=mesh===dress?silk:mesh===trim?cord:mesh===neck?collar:mesh===hair?cap:outer;
+    mesh.material=mat;
+    mat.backFaceCulling=false;
+    mat.twoSidedLighting=mesh===hair || mesh===veil;
+    if(mesh===hair || mesh===veil){
+      // 发片的顶点色保存从发根指向发梢的切线，贴图分栏决定每束高光偏移。
+      const flow=mesh.getVerticesData(VertexBuffer.ColorKind)!;
+      for(let i=0;i<flow.length;i+=4){
+        const x=flow[i]*2-1,y=flow[i+1]*2-1,z=flow[i+2]*2-1;
+        const length=Math.hypot(x,y,z);
+        flow[i]=x/length;flow[i+1]=y/length;flow[i+2]=z/length;
+        flow[i+3]=Math.floor(uv[i/2]*8)/7;
+      }
+      mesh.setVerticesData('hairFlow',flow,false,4);
+      mesh.useVertexColors=false;
+      mat.diffuseColor=mesh===hair?hex('#15191d'):hex('#202b2f');
+    }
+  }
+  model.meshes[0].dispose();
+  for(const rig of model.skeletons)rig.dispose();
+  if(imported && !scene.meshes.some(mesh=>mesh.material===imported))imported.dispose();
+  registerRing(scene,wrist,true);
+  return {head,textiles:[dress,trim,hair,veil]};
 }

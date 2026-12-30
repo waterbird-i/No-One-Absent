@@ -580,7 +580,7 @@ export function drawSky(t: DynamicTexture): void {
   g.fillRect(0,0,W,H);
   g.fillStyle='#d6f4de';
   g.beginPath();g.arc(mx,my,10,0,Math.PI*2);g.fill();
-  // 对面的教学楼。
+  // 对面宿舍楼的窗口有几盏灯还亮着。
   const bx = W * 0.22;
   const bw = W * 0.56;
   const by = H * 0.46;
@@ -590,7 +590,7 @@ export function drawSky(t: DynamicTexture): void {
   g.fillRect(bx-4, by, bw+8, 7);
   for (let floor = 0; floor < 6; floor++) {
     for (let i = 0; i < 14; i++) {
-      g.fillStyle = rng.nextFloat() < 0.09 ? '#7f927b' : '#0b2325';
+      g.fillStyle = rng.nextFloat() < 0.09 ? '#b5a675' : '#0b2325';
       const x=bx+20+i*(bw-40)/14, y=by+18+floor*46;
       g.fillRect(x,y,23,24);
       g.fillStyle='#214243';
@@ -618,6 +618,21 @@ export function drawSky(t: DynamicTexture): void {
   }
   g.fillStyle = g.strokeStyle = '#193e3c';
   for(let i=0;i<10;i++) branch(i*105,430,-1.45,45+rng.next(16),5);
+  // 四楼窗台下只能看见操场围网的上沿，和远景一同绘制。
+  const rail = H * .64;
+  g.strokeStyle = '#091f20a6';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let x = -80; x < W + 80; x += 9) {
+    g.moveTo(x, rail);
+    g.lineTo(x - 70, rail + 80);
+    g.moveTo(x, rail);
+    g.lineTo(x + 70, rail + 80);
+  }
+  g.stroke();
+  g.fillStyle = '#0a2426';
+  g.fillRect(0, rail, W, 2.5);
+  for (let x = 13; x < W; x += 86) g.fillRect(x, rail - 4, 3, 87);
   g.fillStyle = g.strokeStyle = '#0a2525';
   for (const x of [67,284,543,909]) branch(x,430,-1.7,76,5);
   g.fillStyle = '#0a1617';

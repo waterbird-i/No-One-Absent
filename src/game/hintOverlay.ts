@@ -17,6 +17,7 @@ const sections = {
 };
 
 export class HintOverlay {
+  readonly fullAnomalyHints = document.createElement('input');
   private readonly el: HTMLDivElement;
   private readonly onChange: ((visible: boolean) => void) | null;
   visible = false;
@@ -51,6 +52,13 @@ export class HintOverlay {
         list.appendChild(li);
       }
       block.append(head,list);
+      if (section === 'safety') {
+        const label = document.createElement('label');
+        this.fullAnomalyHints.type = 'checkbox';
+        this.fullAnomalyHints.id = 'always-anomaly-help';
+        label.append(this.fullAnomalyHints, table.get('ui.manual.full'));
+        block.appendChild(label);
+      }
       columns.appendChild(block);
     }
     panel.appendChild(columns);
